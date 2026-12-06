@@ -32,6 +32,26 @@ type theater struct {
 	relayMode  string
 	probeSlots chan struct{}
 	log        *slog.Logger
+	notes      []logNote
+}
+
+type logNote struct {
+	msg  string
+	args []any
+}
+
+// note queues a log record so slow log writers never run under t.mu.
+func (t *theater) note(msg string, args ...any) {
+	t.notes = append(t.notes, logNote{msg, args})
+}
+
+func (t *theater) unlock() {
+	notes := t.notes
+	t.notes = nil
+	t.mu.Unlock()
+	for _, n := range notes {
+		t.log.Info(n.msg, n.args...)
+	}
 }
 
 type theaterSession struct {
@@ -113,7 +133,7 @@ func (t *theater) Handle(_ context.Context, c *aries.Client, in aries.Frame) {
 		return
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	defer t.unlock()
 	s := t.sessions[c]
 	if s == nil {
 		s = &theaterSession{}
@@ -280,12 +300,12 @@ func (t *theater) join(c *aries.Client, persona storage.Persona, tid string, f m
 		return
 	}
 	if g == nil {
-		t.log.Info("TSFP join denied", "conn", c.ID(), "reason", "ngam", "cause", "no game")
+		t.note("TSFP join denied", "conn", c.ID(), "reason", "ngam", "cause", "no game")
 		c.Send(packet("EGAMngam", "TID", tid))
 		return
 	}
 	deny := func(reason, cause string) {
-		t.log.Info("TSFP join denied", "conn", c.ID(), "game", g.id, "reason", reason, "cause", cause,
+		t.note("TSFP join denied", "conn", c.ID(), "game", g.id, "reason", reason, "cause", cause,
 			"players", len(g.players), "limit", g.playerLimit())
 		c.Send(packet("EGAMjden", "TID", tid, "REASON", reason))
 	}
@@ -348,7 +368,11 @@ func (t *theater) approve(c *aries.Client, tid string, values map[string]string,
 			primary, alternate = g.relay.address(1), noEndpoint
 		}
 	} else {
-		t.log.Info("TSFP join refused by host", "game", g.id, "pid", pid, "reason", fallback(values, "REASON", "0"))
+		refusal := "invalid"
+		if n, ok := decimal(fallback(values, "REASON", "0"), 65535); ok {
+			refusal = strconv.Itoa(n)
+		}
+		t.note("TSFP join refused by host", "game", g.id, "pid", pid, "reason", refusal)
 		t.removeEntrant(g, pid, false)
 	}
 	ack(c, "EGRS", tid)
@@ -361,7 +385,7 @@ func (t *theater) approve(c *aries.Client, tid string, values map[string]string,
 
 func (t *theater) Disconnected(c *aries.Client) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	defer t.unlock()
 	delete(t.sessions, c)
 	hosted := 0
 	if g := t.hosting[c]; g != nil {
@@ -372,7 +396,7 @@ func (t *theater) Disconnected(c *aries.Client) {
 	for _, g := range t.games {
 		seats += t.removeGuest(g, c, true)
 	}
-	t.log.Info("TSFP theater client disconnected", "conn", c.ID(), "reason", c.CloseReason(),
+	t.note("TSFP theater client disconnected", "conn", c.ID(), "reason", c.CloseReason(),
 		"hosted_game", hosted, "seats_freed", seats)
 }
 

@@ -49,7 +49,7 @@ func (f *fesl) mapTransaction(ctx context.Context, s *feslSession, tag, command 
 	}
 	switch command {
 	case "addblob":
-		return f.upload(ctx, s.persona, v)
+		return f.upload(ctx, s, v)
 	case "listblobinfo", "topnblobdownloads", "topnblobratings":
 		s.maps = nil
 		filter, err := newMapFilter(command, v, time.Now().UTC())
@@ -111,9 +111,10 @@ func (f *fesl) mapTransaction(ctx context.Context, s *feslSession, tag, command 
 	return pairs
 }
 
-func (f *fesl) upload(ctx context.Context, p storage.Persona, v map[string]string) []string {
+func (f *fesl) upload(ctx context.Context, s *feslSession, v map[string]string) []string {
+	p := s.persona
 	reject := func(code, cause string) []string {
-		f.log.Info("TSFP map upload rejected", "error", code, "cause", cause)
+		f.log.Info("TSFP map upload rejected", "conn", s.conn, "command", "AddBlob", "error", code, "cause", cause)
 		return failure(code)
 	}
 	owner, ok := decimal(v["OWNERID"], maxRecordID)
@@ -137,15 +138,17 @@ func (f *fesl) upload(ctx context.Context, p storage.Persona, v map[string]strin
 	}
 	nameKey := mapNameKey(meta.Name)
 	attrs, valid := mapAttributes(v, "ATTRIBUTES")
+	format, formatOK := signedID(meta.FormatType)
+	icon, iconOK := signedID(meta.IconID)
 	switch {
 	case !valid:
 		return reject("21", "attributes")
 	case nameKey == "" || strings.ContainsRune(nameKey, 0):
 		return reject("21", "name")
-	case !signedID(meta.FormatType) || !signedID(meta.IconID):
+	case !formatOK || !iconOK:
 		return reject("21", "format")
 	}
-	meta.Attributes = attrs
+	meta.FormatType, meta.IconID, meta.Attributes = format, icon, attrs
 	id, err := f.content.CreateTSFPMap(ctx, p.ID, nameKey, meta, raw)
 	if errors.Is(err, storage.ErrConflict) {
 		return reject("7007", "duplicate")
@@ -156,11 +159,14 @@ func (f *fesl) upload(ctx context.Context, p storage.Persona, v map[string]strin
 	return []string{"blobId", strconv.FormatInt(id, 10)}
 }
 
-// signedID accepts the retail upload's ICONID=-1 and other 32-bit values.
-// See docs/games/tsfp/online-map.md for the evidence.
-func signedID(s string) bool {
-	_, err := strconv.ParseInt(s, 10, 32)
-	return err == nil && s != "" && s[0] != '+'
+// signedID accepts the retail ICONID=-1 and returns the canonical form, so
+// padded input cannot inflate catalog replies. See docs/games/tsfp/online-map.md.
+func signedID(s string) (string, bool) {
+	if len(s) > 11 || s == "" || s[0] == '+' {
+		return "", false
+	}
+	n, err := strconv.ParseInt(s, 10, 32)
+	return strconv.FormatInt(n, 10), err == nil
 }
 
 func mapAttributes(v map[string]string, root string) ([][2]string, bool) {

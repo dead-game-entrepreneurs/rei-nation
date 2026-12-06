@@ -175,8 +175,11 @@ func TestTheaterAdmission(t *testing.T) {
 	guest.send("EGAM", "TID", "9", "LID", "1", "GID", gid)
 	guest.expect("EGAMjden", "REASON", "f")
 	for _, cause := range []string{"cause=full", `cause="persona already listed"`} {
-		if !strings.Contains(logs.String(), cause) {
-			t.Fatalf("join denial %s was not logged: %q", cause, logs.String())
+		// Theater writes logs after releasing its lock, so they can trail the reply.
+		for deadline := time.Now().Add(time.Second); !strings.Contains(logs.String(), cause); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("join denial %s was not logged: %q", cause, logs.String())
+			}
 		}
 	}
 	guest.send("GDAT", "TID", "4", "LID", "1", "GID", gid)

@@ -80,18 +80,37 @@ func TestRetailMapUploadIsAccepted(t *testing.T) {
 	}
 }
 
+func TestPaddedMapIDsAreStoredCanonically(t *testing.T) {
+	store := &uploadStore{}
+	f := &fesl{content: store, log: slog.New(slog.DiscardHandler)}
+	s := &feslSession{persona: storage.Persona{ID: 42, Name: "Synthetic"}}
+	if reply := sendFragmented(t, f, s, retailUpload(42, "-0000000001")); reply["ERRORCODE"] != "" {
+		t.Fatalf("padded ICONID was rejected: %v", reply)
+	}
+	if store.meta.IconID != "-1" {
+		t.Fatalf("stored ICONID %q, want -1", store.meta.IconID)
+	}
+}
+
 func TestRejectedMapUploadLogsCause(t *testing.T) {
 	var logs bytes.Buffer
-	f := &fesl{content: &uploadStore{}, log: slog.New(slog.NewTextHandler(&logs, nil))}
-	s := &feslSession{persona: storage.Persona{ID: 42, Name: "Synthetic"}}
-	for _, icon := range []string{"x", "+1", "4294967295"} {
+	store := &uploadStore{}
+	f := &fesl{content: store, log: slog.New(slog.NewTextHandler(&logs, nil))}
+	s := &feslSession{conn: 9, persona: storage.Persona{ID: 42, Name: "Synthetic"}}
+	padded := strings.Repeat("0", 4000) + "1"
+	for _, icon := range []string{"x", "+1", "4294967295", padded} {
 		logs.Reset()
 		if reply := sendFragmented(t, f, s, retailUpload(42, icon)); reply["ERRORCODE"] != "21" {
-			t.Fatalf("ICONID=%q was accepted: %v", icon, reply)
+			t.Fatalf("ICONID=%.20q was accepted: %v", icon, reply)
 		}
-		if !strings.Contains(logs.String(), "cause=format") {
-			t.Fatalf("ICONID=%q rejection was not logged: %q", icon, logs.String())
+		for _, want := range []string{"cause=format", "conn=9", "command=AddBlob", "error=21"} {
+			if !strings.Contains(logs.String(), want) {
+				t.Fatalf("ICONID=%.20q rejection log lacks %s: %q", icon, want, logs.String())
+			}
 		}
+	}
+	if store.content != nil {
+		t.Fatal("a rejected upload reached storage")
 	}
 	if reply := sendFragmented(t, f, s, retailUpload(7, "-1")); reply["ERRORCODE"] != "21" {
 		t.Fatalf("upload for another persona was accepted: %v", reply)

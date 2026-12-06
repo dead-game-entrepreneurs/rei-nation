@@ -34,6 +34,7 @@ type fesl struct {
 }
 
 type feslSession struct {
+	conn           uint64
 	hello          bool
 	account        int64
 	persona        storage.Persona
@@ -121,7 +122,7 @@ func (f *fesl) Handle(ctx context.Context, c *aries.Client, in aries.Frame) {
 	f.mu.Lock()
 	s := f.clients[c]
 	if s == nil {
-		s = &feslSession{}
+		s = &feslSession{conn: c.ID()}
 		f.clients[c] = s
 	}
 	f.mu.Unlock()
