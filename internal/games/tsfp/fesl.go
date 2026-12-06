@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ type fesl struct {
 	ranking   storage.TSFPRankStore
 	mu        sync.Mutex
 	clients   map[*aries.Client]*feslSession
+	log       *slog.Logger
 }
 
 type feslSession struct {
@@ -140,6 +142,7 @@ func (f *fesl) Disconnected(c *aries.Client) {
 	s := f.clients[c]
 	delete(f.clients, c)
 	f.mu.Unlock()
+	f.log.Info("TSFP FESL client disconnected", "conn", c.ID(), "reason", c.CloseReason())
 	if s != nil && s.rankConnection != "" && f.ranking != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()

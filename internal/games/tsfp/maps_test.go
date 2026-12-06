@@ -1,0 +1,99 @@
+package tsfp
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"log/slog"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
+)
+
+type uploadStore struct {
+	storage.TSFPStore
+	meta    storage.TSFPMapMeta
+	content []byte
+}
+
+func (s *uploadStore) CreateTSFPMap(_ context.Context, _ int64, _ string, meta storage.TSFPMapMeta, content []byte) (int64, error) {
+	s.meta, s.content = meta, content
+	return 310, nil
+}
+
+// retailUpload builds an AddBlob shaped like the legacy uploads: a full-size
+// map, ICONID=-1, FORMATTYPE=6 and 13 game-mode attributes.
+func retailUpload(owner int64, iconID string) []string {
+	raw := bytes.Repeat([]byte{0x5a, 0x01, 0x00, 0xc3}, maxMapSize/4+1)[:maxMapSize]
+	pairs := []string{"TXN", "AddBlob", "NAME", "Synthetic Arena", "OWNERID", strconv.FormatInt(owner, 10),
+		"OWNERTYPE", "1", "TYPE", "2", "FORMATTYPE", "6", "ICONID", iconID, "VERSION", "1",
+		"SHORTDESCRIPTION", "synthetic", "LONGDESCRIPTION", "synthetic map", "LOCALE", "en_US",
+		"SIZE", strconv.Itoa(len(raw)), "CONTENT", base64.StdEncoding.EncodeToString(raw), "ATTRIBUTES.[]", "13"}
+	for i, name := range []string{"bagtag", "ctf", "deathmatch", "zones", "assault", "escort", "flametag",
+		"story", "mmtest", "platform", "CARS", "CATS", "TEAMS"} {
+		key := "ATTRIBUTES." + strconv.Itoa(i) + "."
+		pairs = append(pairs, key+"NAME", name, key+"TYPE", "1", key+"VALUE", "1")
+	}
+	return pairs
+}
+
+// sendFragmented splits a client transaction into FESL fragments and returns
+// the handler's reply to the reassembled frame.
+func sendFragmented(t *testing.T, f *fesl, s *feslSession, pairs []string) map[string]string {
+	t.Helper()
+	encoded := base64.StdEncoding.EncodeToString([]byte(packet("blob", pairs...).Body + "\x00"))
+	total := strconv.Itoa(len(encoded))
+	for len(encoded) > 0 {
+		n := min(len(encoded), fragmentLimit)
+		frame := packet("blob", "size", total, "data", encoded[:n])
+		frame.Code = [4]byte{0xf0, 0, 0, 7}
+		encoded = encoded[n:]
+		in, ready, err := s.receive(frame)
+		if err != nil {
+			t.Fatalf("reassemble upload: %v", err)
+		}
+		if ready {
+			out := f.respond(context.Background(), s, in)
+			if len(out) != 1 {
+				t.Fatalf("upload produced %d reply frames", len(out))
+			}
+			return fields(out[0])
+		}
+	}
+	t.Fatal("upload never completed reassembly")
+	return nil
+}
+
+func TestRetailMapUploadIsAccepted(t *testing.T) {
+	store := &uploadStore{}
+	f := &fesl{content: store, log: slog.New(slog.DiscardHandler)}
+	s := &feslSession{persona: storage.Persona{ID: 42, Name: "Synthetic"}}
+	reply := sendFragmented(t, f, s, retailUpload(42, "-1"))
+	if reply["ERRORCODE"] != "" || reply["BLOBID"] != "310" {
+		t.Fatalf("retail upload was rejected: %v", reply)
+	}
+	if store.meta.IconID != "-1" || store.meta.FormatType != "6" || len(store.meta.Attributes) != 13 ||
+		len(store.content) != maxMapSize {
+		t.Fatalf("stored upload changed: %+v (%d bytes)", store.meta, len(store.content))
+	}
+}
+
+func TestRejectedMapUploadLogsCause(t *testing.T) {
+	var logs bytes.Buffer
+	f := &fesl{content: &uploadStore{}, log: slog.New(slog.NewTextHandler(&logs, nil))}
+	s := &feslSession{persona: storage.Persona{ID: 42, Name: "Synthetic"}}
+	for _, icon := range []string{"x", "+1", "4294967295"} {
+		logs.Reset()
+		if reply := sendFragmented(t, f, s, retailUpload(42, icon)); reply["ERRORCODE"] != "21" {
+			t.Fatalf("ICONID=%q was accepted: %v", icon, reply)
+		}
+		if !strings.Contains(logs.String(), "cause=format") {
+			t.Fatalf("ICONID=%q rejection was not logged: %q", icon, logs.String())
+		}
+	}
+	if reply := sendFragmented(t, f, s, retailUpload(7, "-1")); reply["ERRORCODE"] != "21" {
+		t.Fatalf("upload for another persona was accepted: %v", reply)
+	}
+}

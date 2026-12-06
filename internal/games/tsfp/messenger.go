@@ -2,6 +2,7 @@ package tsfp
 
 import (
 	"context"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ type messenger struct {
 	store    storage.TSFPSocialStore
 	clients  map[*aries.Client]*buddySession
 	delivery map[string]*mailDelivery
+	log      *slog.Logger
 }
 
 type buddySession struct {
@@ -35,7 +37,7 @@ type mailDelivery struct {
 func newMessenger(keys *loginKeys, identity storage.IdentityStore) *messenger {
 	store, _ := identity.(storage.TSFPSocialStore)
 	return &messenger{keys: keys, store: store, clients: make(map[*aries.Client]*buddySession),
-		delivery: make(map[string]*mailDelivery)}
+		delivery: make(map[string]*mailDelivery), log: slog.Default()}
 }
 
 func (m *messenger) Handle(ctx context.Context, c *aries.Client, in aries.Frame) {
@@ -436,6 +438,7 @@ func (m *messenger) Disconnected(c *aries.Client) {
 	s := m.clients[c]
 	delete(m.clients, c)
 	m.mu.Unlock()
+	m.log.Info("TSFP messenger client disconnected", "conn", c.ID(), "reason", c.CloseReason())
 	if s != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()

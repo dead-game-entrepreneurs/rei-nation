@@ -46,6 +46,29 @@ restricted to trusted clients.
   deduplicates identical retransmissions on the same login connection.
   The totals are client-reported.
 
+## Map uploads
+
+All 309 maps uploaded through the legacy server are exactly `0x800a` bytes.
+Each stores `iconid=-1`, `formattype=6`, and 13 game-mode attributes. The
+legacy server copied these values from the client unchanged, so the retail
+`AddBlob` sends `ICONID=-1`. Rei Nation accepts any signed 32-bit `ICONID` and
+`FORMATTYPE`. It ignores attribute `TYPE`, as the legacy server did, and
+replies with type 0. Rejected uploads log a short cause, such as `format` or
+`duplicate`, with the error code.
+
+A full map is about 43 KB once base64 encoded, so every retail upload arrives
+in FESL fragments. A synthetic test covers that shape. A retail upload to Rei
+Nation has not been verified yet.
+
+## Diagnostics
+
+Theater, FESL, and Messenger log each disconnect with its connection ID and
+close reason. Theater also logs the hosted game it closed and the guest seats
+it freed. Join denials log the game ID, reply code, and cause: no game, full,
+closed, relay room lost, or persona already listed. Host refusals log the game
+ID and seat. A relay room close logs forwarded, dropped, and rejected datagram
+counts and its idle time. Logs omit persona names and addresses.
+
 ## Peer routing
 
 Gameplay goes directly between consoles by default, commonly on UDP 3000.

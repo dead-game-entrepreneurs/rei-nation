@@ -4,6 +4,7 @@ package tsfp
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 	"sync"
@@ -77,13 +78,19 @@ func Definition(certFile, keyFile, relayAddress string, remote ...RemoteRelayCon
 		},
 		New: func(opts game.Options) game.Runtime {
 			keys := &loginKeys{keys: make(map[string]sessionKey)}
-			f := &fesl{opts: opts, keys: keys, clients: make(map[*aries.Client]*feslSession)}
+			log := opts.Log
+			if log == nil {
+				log = slog.Default()
+			}
+			f := &fesl{opts: opts, keys: keys, clients: make(map[*aries.Client]*feslSession), log: log}
 			if relayHub != nil {
-				relayHub.log = opts.Log
+				relayHub.log = log
 			}
 			f.theater = newTheater(keys, relayIP, opts.Relay, relayHub)
 			f.theater.udp = opts.UDP[theaterPort]
+			f.theater.log = log
 			f.messenger = newMessenger(keys, opts.Store)
+			f.messenger.log = log
 			f.content, _ = opts.Store.(storage.TSFPStore)
 			f.ranking, _ = opts.Store.(storage.TSFPRankStore)
 			return f

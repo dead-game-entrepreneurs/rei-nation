@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -144,6 +146,8 @@ func TestTheaterAdmission(t *testing.T) {
 	ln := loopbackListener(t)
 	keys := &loginKeys{keys: make(map[string]sessionKey)}
 	theater := newTheater(keys, netip.Addr{}, "off")
+	var logs lockedBuffer
+	theater.log = slog.New(slog.NewTextHandler(&logs, nil))
 	runListener(t, ln, theater)
 	host, guest, next := dialWire(t, ln), dialWire(t, ln), dialWire(t, ln)
 	for i, c := range []testWire{host, guest, next} {
@@ -168,6 +172,13 @@ func TestTheaterAdmission(t *testing.T) {
 	first := host.expect("EGRQ", "UID", "2")["PID"]
 	next.send("EGAM", "TID", "3", "LID", "1", "GID", gid)
 	next.expect("EGAMjden", "REASON", "f")
+	guest.send("EGAM", "TID", "9", "LID", "1", "GID", gid)
+	guest.expect("EGAMjden", "REASON", "f")
+	for _, cause := range []string{"cause=full", `cause="persona already listed"`} {
+		if !strings.Contains(logs.String(), cause) {
+			t.Fatalf("join denial %s was not logged: %q", cause, logs.String())
+		}
+	}
 	guest.send("GDAT", "TID", "4", "LID", "1", "GID", gid)
 	guest.expect("GDAT", "AP", "1", "JP", "1")
 	guest.expect("GDET", "GID", gid)
@@ -316,7 +327,7 @@ func TestPostgresPS2Services(t *testing.T) {
 	raw := []byte("synthetic-" + token(12))
 	content := base64.StdEncoding.EncodeToString(raw)
 	client.send("blob", "TXN", "AddBlob", "NAME", "Map "+alice, "OWNERID", aliceID, "OWNERTYPE", "1",
-		"TYPE", "2", "SIZE", strconv.Itoa(len(raw)), "CONTENT", content)
+		"TYPE", "2", "ICONID", "-1", "FORMATTYPE", "6", "SIZE", strconv.Itoa(len(raw)), "CONTENT", content)
 	id := client.expect("blob", "TXN", "AddBlob", "ERRORCODE", "")["BLOBID"]
 	client.send("blob", "TXN", "GetBlobContent", "BLOBID", id)
 	client.expect("blob", "CONTENT", content, "SIZE", strconv.Itoa(len(content)))
@@ -343,6 +354,23 @@ func TestPostgresPS2Services(t *testing.T) {
 	client.expect("rank", "STATS.0.NAME", alice, "STATS.0.VALUE", "1.0000", "STATS.0.RANK", "1")
 	client.send("rank", "TXN", "GetStats", "KEYS.[]", "1", "KEYS.0", statKey)
 	client.expect("rank", "STATS.0.NAME", alice, "STATS.0.VALUE", "1.0000", "STATS.0.RANK", "1")
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 type testWire struct {
