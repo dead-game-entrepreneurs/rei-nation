@@ -438,10 +438,10 @@ func (m *messenger) Disconnected(c *aries.Client) {
 	s := m.clients[c]
 	delete(m.clients, c)
 	m.mu.Unlock()
-	m.log.Info("TSFP messenger client disconnected", "conn", c.ID(), "reason", c.CloseReason())
 	if s != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
 		m.publishPresence(ctx, s.persona)
+		cancel()
 	}
+	m.log.Info("TSFP messenger client disconnected", "conn", c.ID(), "reason", c.CloseReason())
 }

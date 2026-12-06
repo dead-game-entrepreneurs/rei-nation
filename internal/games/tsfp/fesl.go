@@ -143,12 +143,12 @@ func (f *fesl) Disconnected(c *aries.Client) {
 	s := f.clients[c]
 	delete(f.clients, c)
 	f.mu.Unlock()
-	f.log.Info("TSFP FESL client disconnected", "conn", c.ID(), "reason", c.CloseReason())
 	if s != nil && s.rankConnection != "" && f.ranking != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
 		_ = f.ranking.ClearTSFPStatReceipts(ctx, s.rankConnection)
+		cancel()
 	}
+	f.log.Info("TSFP FESL client disconnected", "conn", c.ID(), "reason", c.CloseReason())
 }
 
 func (f *fesl) resetRankConnection(ctx context.Context, s *feslSession, active bool) {

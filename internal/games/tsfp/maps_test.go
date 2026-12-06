@@ -18,6 +18,13 @@ type uploadStore struct {
 	content []byte
 }
 
+func (s *uploadStore) TSFPMaps(_ context.Context, _ string, visit func(storage.TSFPMap) bool) error {
+	if s.content != nil {
+		visit(storage.TSFPMap{ID: 310, Owner: 42, Meta: s.meta, Size: len(s.content)})
+	}
+	return nil
+}
+
 func (s *uploadStore) CreateTSFPMap(_ context.Context, _ int64, _ string, meta storage.TSFPMapMeta, content []byte) (int64, error) {
 	s.meta, s.content = meta, content
 	return 310, nil
@@ -66,6 +73,18 @@ func sendFragmented(t *testing.T, f *fesl, s *feslSession, pairs []string) map[s
 	return nil
 }
 
+// listMaps requests the first catalog page and returns its reply fields.
+func listMaps(t *testing.T, f *fesl, s *feslSession) map[string]string {
+	t.Helper()
+	in := packet("blob", "TXN", "ListBlobInfo", "MAXRECORDS", "30")
+	in.Code = [4]byte{0xc0, 0, 0, 8}
+	out := f.respond(context.Background(), s, in)
+	if len(out) != 1 {
+		t.Fatalf("catalog page produced %d frames", len(out))
+	}
+	return fields(out[0])
+}
+
 func TestRetailMapUploadIsAccepted(t *testing.T) {
 	store := &uploadStore{}
 	f := &fesl{content: store, log: slog.New(slog.DiscardHandler)}
@@ -90,6 +109,9 @@ func TestPaddedMapIDsAreStoredCanonically(t *testing.T) {
 	if store.meta.IconID != "-1" {
 		t.Fatalf("stored ICONID %q, want -1", store.meta.IconID)
 	}
+	if page := listMaps(t, f, s); page["ERRORCODE"] != "" || page["BLOBS.[]"] != "1" || page["BLOBS.0.ICONID"] != "-1" {
+		t.Fatalf("catalog does not list the canonical map: %v", page)
+	}
 }
 
 func TestRejectedMapUploadLogsCause(t *testing.T) {
@@ -111,6 +133,9 @@ func TestRejectedMapUploadLogsCause(t *testing.T) {
 	}
 	if store.content != nil {
 		t.Fatal("a rejected upload reached storage")
+	}
+	if page := listMaps(t, f, s); page["ERRORCODE"] != "" || page["BLOBS.[]"] != "0" {
+		t.Fatalf("catalog failed after rejected uploads: %v", page)
 	}
 	if reply := sendFragmented(t, f, s, retailUpload(7, "-1")); reply["ERRORCODE"] != "21" {
 		t.Fatalf("upload for another persona was accepted: %v", reply)
