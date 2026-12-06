@@ -39,6 +39,10 @@ type relayControlMessage struct {
 	Reachable bool             `json:"reachable,omitempty"`
 	RTT       *float64         `json:"rtt_ms,omitempty"`
 	Error     string           `json:"error,omitempty"`
+	Forwarded uint64           `json:"forwarded,omitempty"`
+	Dropped   uint64           `json:"dropped,omitempty"`
+	Rejected  uint64           `json:"rejected,omitempty"`
+	Idle      float64          `json:"idle_s,omitempty"`
 }
 
 type remoteRelayHub struct {
@@ -248,7 +252,8 @@ func (h *remoteRelayHub) accept(ctx context.Context, conn net.Conn) {
 			return
 		}
 		if message.Op == "closed" {
-			h.log.Info("TSFP relay room closed", "room", short(message.Room, 64))
+			h.log.Info("TSFP relay room closed", "room", short(message.Room, 64), "forwarded", message.Forwarded,
+				"dropped", message.Dropped, "rejected", message.Rejected, "idle_s", int(message.Idle))
 			if message.ID == "" {
 				continue
 			}

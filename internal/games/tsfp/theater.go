@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/binary"
 	"errors"
+	"log/slog"
 	"net"
 	"net/netip"
 	"sort"
@@ -30,6 +31,27 @@ type theater struct {
 	udp        *net.UDPConn
 	relayMode  string
 	probeSlots chan struct{}
+	log        *slog.Logger
+	notes      []logNote
+}
+
+type logNote struct {
+	msg  string
+	args []any
+}
+
+// note queues a log record so slow log writers never run under t.mu.
+func (t *theater) note(msg string, args ...any) {
+	t.notes = append(t.notes, logNote{msg, args})
+}
+
+func (t *theater) unlock() {
+	notes := t.notes
+	t.notes = nil
+	t.mu.Unlock()
+	for _, n := range notes {
+		t.log.Info(n.msg, n.args...)
+	}
 }
 
 type theaterSession struct {
@@ -76,7 +98,7 @@ func newTheater(keys *loginKeys, relayIP netip.Addr, mode string, hubs ...*remot
 	}
 	return &theater{keys: keys, relayIP: relayIP, relayHub: hub, relayMode: mode,
 		sessions: make(map[*aries.Client]*theaterSession), games: make(map[int]*match),
-		hosting: make(map[*aries.Client]*match), probeSlots: make(chan struct{}, 16)}
+		hosting: make(map[*aries.Client]*match), probeSlots: make(chan struct{}, 16), log: slog.Default()}
 }
 
 var noEndpoint = netip.AddrPortFrom(netip.IPv4Unspecified(), 0)
@@ -111,7 +133,7 @@ func (t *theater) Handle(_ context.Context, c *aries.Client, in aries.Frame) {
 		return
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	defer t.unlock()
 	s := t.sessions[c]
 	if s == nil {
 		s = &theaterSession{}
@@ -278,26 +300,29 @@ func (t *theater) join(c *aries.Client, persona storage.Persona, tid string, f m
 		return
 	}
 	if g == nil {
+		t.note("TSFP join denied", "conn", c.ID(), "reason", "ngam", "cause", "no game")
 		c.Send(packet("EGAMngam", "TID", tid))
 		return
+	}
+	deny := func(reason, cause string) {
+		t.note("TSFP join denied", "conn", c.ID(), "game", g.id, "reason", reason, "cause", cause,
+			"players", len(g.players), "limit", g.playerLimit())
+		c.Send(packet("EGAMjden", "TID", tid, "REASON", reason))
 	}
 	pid := 1
 	if g.owner != c {
 		for _, p := range g.players {
 			if p.persona.ID == persona.ID {
-				c.Send(packet("EGAMjden", "TID", tid, "REASON", "f"))
+				deny("f", "persona already listed")
 				return
 			}
 		}
-		reason := ""
 		switch {
 		case len(g.players)-boolInt(g.players[1] != nil)+1 >= g.playerLimit():
-			reason = "f"
+			deny("f", "full")
+			return
 		case g.join == "C":
-			reason = "c"
-		}
-		if reason != "" {
-			c.Send(packet("EGAMjden", "TID", tid, "REASON", reason))
+			deny("c", "closed")
 			return
 		}
 		pid, g.nextPID = g.nextPID, g.nextPID+1
@@ -315,7 +340,7 @@ func (t *theater) join(c *aries.Client, persona storage.Persona, tid string, f m
 		endpoint, p.route, relayErr = t.joinRelay(g, pid, endpoint)
 		if errors.Is(relayErr, errRelayRoomLost) {
 			t.closeMatch(g)
-			c.Send(packet("EGAMjden", "TID", tid, "REASON", "f"))
+			deny("f", "relay room lost")
 			return
 		}
 	}
@@ -343,6 +368,11 @@ func (t *theater) approve(c *aries.Client, tid string, values map[string]string,
 			primary, alternate = g.relay.address(1), noEndpoint
 		}
 	} else {
+		refusal := "invalid"
+		if n, ok := decimal(fallback(values, "REASON", "0"), 65535); ok {
+			refusal = strconv.Itoa(n)
+		}
+		t.note("TSFP join refused by host", "game", g.id, "pid", pid, "reason", refusal)
 		t.removeEntrant(g, pid, false)
 	}
 	ack(c, "EGRS", tid)
@@ -355,22 +385,30 @@ func (t *theater) approve(c *aries.Client, tid string, values map[string]string,
 
 func (t *theater) Disconnected(c *aries.Client) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	defer t.unlock()
 	delete(t.sessions, c)
-	if hosted := t.hosting[c]; hosted != nil {
-		t.closeMatch(hosted)
+	hosted := 0
+	if g := t.hosting[c]; g != nil {
+		hosted = g.id
+		t.closeMatch(g)
 	}
+	seats := 0
 	for _, g := range t.games {
-		t.removeGuest(g, c, true)
+		seats += t.removeGuest(g, c, true)
 	}
+	t.note("TSFP theater client disconnected", "conn", c.ID(), "reason", c.CloseReason(),
+		"hosted_game", hosted, "seats_freed", seats)
 }
 
-func (t *theater) removeGuest(g *match, c *aries.Client, cancelled bool) {
+func (t *theater) removeGuest(g *match, c *aries.Client, cancelled bool) int {
+	removed := 0
 	for pid, p := range g.players {
 		if p.client == c && pid != 1 {
 			t.removeEntrant(g, pid, true)
+			removed++
 		}
 	}
+	return removed
 }
 
 func (t *theater) removeEntrant(g *match, pid int, notify bool) {

@@ -49,7 +49,7 @@ func (f *fesl) mapTransaction(ctx context.Context, s *feslSession, tag, command 
 	}
 	switch command {
 	case "addblob":
-		return f.upload(ctx, s.persona, v)
+		return f.upload(ctx, s, v)
 	case "listblobinfo", "topnblobdownloads", "topnblobratings":
 		s.maps = nil
 		filter, err := newMapFilter(command, v, time.Now().UTC())
@@ -111,16 +111,25 @@ func (f *fesl) mapTransaction(ctx context.Context, s *feslSession, tag, command 
 	return pairs
 }
 
-func (f *fesl) upload(ctx context.Context, p storage.Persona, v map[string]string) []string {
+func (f *fesl) upload(ctx context.Context, s *feslSession, v map[string]string) []string {
+	p := s.persona
+	reject := func(code, cause string) []string {
+		f.log.Info("TSFP map upload rejected", "conn", s.conn, "command", "AddBlob", "error", code, "cause", cause)
+		return failure(code)
+	}
 	owner, ok := decimal(v["OWNERID"], maxRecordID)
 	size, sizeOK := decimal(v["SIZE"], maxMapSize)
-	if !ok || int64(owner) != p.ID || !sizeOK || size == 0 || v["OWNERTYPE"] != "1" || v["TYPE"] != "2" ||
-		len(v["CONTENT"]) > base64.StdEncoding.EncodedLen(maxMapSize) {
-		return failure("21")
+	switch {
+	case !ok || int64(owner) != p.ID || v["OWNERTYPE"] != "1":
+		return reject("21", "owner")
+	case v["TYPE"] != "2":
+		return reject("21", "type")
+	case !sizeOK || size == 0 || len(v["CONTENT"]) > base64.StdEncoding.EncodedLen(maxMapSize):
+		return reject("21", "size")
 	}
 	raw, err := base64.StdEncoding.DecodeString(v["CONTENT"])
 	if err != nil || len(raw) != size {
-		return failure("21")
+		return reject("21", "content")
 	}
 	meta := storage.TSFPMapMeta{
 		Name: short(v["NAME"], 31), Creator: p.Name, Version: short(v["VERSION"], 31),
@@ -129,20 +138,35 @@ func (f *fesl) upload(ctx context.Context, p storage.Persona, v map[string]strin
 	}
 	nameKey := mapNameKey(meta.Name)
 	attrs, valid := mapAttributes(v, "ATTRIBUTES")
-	_, formatOK := decimal(meta.FormatType, maxRecordID)
-	_, iconOK := decimal(meta.IconID, maxRecordID)
-	if !valid || nameKey == "" || !formatOK || !iconOK || strings.ContainsRune(nameKey, 0) {
-		return failure("21")
+	format, formatOK := signedID(meta.FormatType)
+	icon, iconOK := signedID(meta.IconID)
+	switch {
+	case !valid:
+		return reject("21", "attributes")
+	case nameKey == "" || strings.ContainsRune(nameKey, 0):
+		return reject("21", "name")
+	case !formatOK || !iconOK:
+		return reject("21", "format")
 	}
-	meta.Attributes = attrs
+	meta.FormatType, meta.IconID, meta.Attributes = format, icon, attrs
 	id, err := f.content.CreateTSFPMap(ctx, p.ID, nameKey, meta, raw)
 	if errors.Is(err, storage.ErrConflict) {
-		return failure("7007")
+		return reject("7007", "duplicate")
 	}
 	if err != nil {
-		return failure("99")
+		return reject("99", "storage")
 	}
 	return []string{"blobId", strconv.FormatInt(id, 10)}
+}
+
+// signedID accepts the retail ICONID=-1 and returns the canonical form, so
+// padded input cannot inflate catalog replies. See docs/games/tsfp/online-map.md.
+func signedID(s string) (string, bool) {
+	if len(s) > 11 || s == "" || s[0] == '+' {
+		return "", false
+	}
+	n, err := strconv.ParseInt(s, 10, 32)
+	return strconv.FormatInt(n, 10), err == nil
 }
 
 func mapAttributes(v map[string]string, root string) ([][2]string, bool) {
@@ -154,8 +178,8 @@ func mapAttributes(v map[string]string, root string) ([][2]string, bool) {
 	for i := range n {
 		prefix := root + "." + strconv.Itoa(i) + "."
 		name, value := v[prefix+"NAME"], v[prefix+"VALUE"]
-		if !mapAttribute.MatchString(name) || len(value) > 27 || strings.ContainsRune(value, 0) ||
-			fallback(v, prefix+"TYPE", "0") != "0" {
+		// Like the legacy server, ignore TYPE; replies always report type 0.
+		if !mapAttribute.MatchString(name) || len(value) > 27 || strings.ContainsRune(value, 0) {
 			return nil, false
 		}
 		attrs[i] = [2]string{name, value}
