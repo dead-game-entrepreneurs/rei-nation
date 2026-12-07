@@ -16,6 +16,10 @@ port 3658 and several titles can be enabled together.
 - Session IDs are scoped by address: a lookup must come from one of the
   admitted IPs, and a new pair replaces an older one with the same ID only when
   they share an address. Titles therefore pick IDs without coordinating.
+- Admitting the exact same pair again, such as two personas sharing two
+  GoldenEye rooms, shares one session until every admission releases it.
+- Lookup misses and refused admissions are logged after the demangler lock is
+  released, so a slow log sink cannot hold up probes or NASCAR relay traffic.
 - One title at most may claim the non-probe UDP on port 3658 with
   `HandleOther`. NASCAR 04 does, because its race code sends the guest side to
   that port (see the [NASCAR notes](games/nascar04/online-map.md)).
@@ -47,7 +51,9 @@ ProtoMangle 1.0 identifies a client only by its session cookie, public address
 and reported LAN endpoint. A different device behind the same public address
 that knows a pair's session ID can claim an unclaimed slot in that pair. If it
 also knows a claimed slot's LAN endpoint, its lookup is answered as that slot,
-which can reveal the other peer's endpoint without a probe of its own. This
+which can reveal the other peer's endpoint without a probe of its own. A probe
+with that slot's tag replaces its observed endpoint once the last observation
+is a minute old, which can direct the other peer to the wrong device. This
 matters most behind carrier-grade NAT. The server cannot tell the devices apart
 without a secret that the stock clients do not send.
 

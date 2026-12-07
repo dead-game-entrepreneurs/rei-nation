@@ -193,3 +193,33 @@ func TestDemanglerVersionDispatch(t *testing.T) {
 		t.Fatalf("unknown path: reply %q, logs %s", got, logs.String())
 	}
 }
+
+// Two admissions of one pair, such as the same personas in two rooms, share it
+// until both release; a repeated release must not drop the other's hold.
+func TestDemanglerSharesRepeatedPair(t *testing.T) {
+	d := NewDemangler(netip.MustParseAddr("192.0.2.10"), DemanglerPort)
+	host, guest := netip.MustParseAddr("198.51.100.1"), netip.MustParseAddr("198.51.100.2")
+	admitted := func() bool {
+		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=10.0.0.5&myPort=6000&version=1.0", nil)
+		r.RemoteAddr = netip.AddrPortFrom(host, 4242).String()
+		r.AddCookie(&http.Cookie{Name: "sessionID", Value: "20gera30"})
+		w := httptest.NewRecorder()
+		d.ServeHTTP(w, r)
+		return strings.HasPrefix(w.Body.String(), "status=probe\n")
+	}
+	expires := time.Now().Add(time.Minute)
+	first := d.Admit("20gera30", host, guest, expires)
+	second := d.Admit("20gera30", guest, host, expires)
+	if len(d.sessions["20gera30"]) != 1 {
+		t.Fatalf("repeated pair stored %d times", len(d.sessions["20gera30"]))
+	}
+	second()
+	second()
+	if !admitted() {
+		t.Fatal("releasing one admission withdrew the other")
+	}
+	first()
+	if admitted() || len(d.tags) != 0 {
+		t.Fatal("pair remained after both admissions released")
+	}
+}

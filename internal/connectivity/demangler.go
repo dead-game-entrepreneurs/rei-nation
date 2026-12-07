@@ -46,6 +46,7 @@ type session struct {
 	ip      [2]netip.Addr
 	expires time.Time
 	clients [2]peer
+	refs    int // admissions of this exact pair still holding it
 }
 
 type peer struct {
@@ -60,19 +61,51 @@ func NewDemangler(publicIP netip.Addr, port uint16) *Demangler {
 		sessions: make(map[string][]*session), tags: make(map[string]slot)}
 }
 
-// Admit lets host and guest look each other up under id until expires. A new
-// pair replaces an older one with the same id that shares either address.
+// Admit lets host and guest look each other up under id until expires. The
+// same pair admitted again is shared until every admission releases it; a
+// different pair with the same id and either address replaces it.
 func (d *Demangler) Admit(id string, host, guest netip.Addr, expires time.Time) func() {
 	id = strings.ToLower(id)
-	s := &session{ip: [2]netip.Addr{host, guest}, expires: expires}
+	s := &session{ip: [2]netip.Addr{host, guest}, expires: expires, refs: 1}
 	for i := range s.clients {
 		var token [12]byte
 		rand.Read(token[:])
 		s.clients[i].tag = hex.EncodeToString(token[:])
 	}
+	s, stored := d.admit(id, s)
+	if !stored {
+		d.log.Warn("demangler session limit reached; pair not admitted", "limit", maxDemanglerSessions)
+	}
+	return sync.OnceFunc(func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if s.refs--; s.refs > 0 {
+			return
+		}
+		d.forget(s)
+		if list := slices.DeleteFunc(d.sessions[id], func(existing *session) bool { return existing == s }); len(list) == 0 {
+			delete(d.sessions, id)
+		} else {
+			d.sessions[id] = list
+		}
+	})
+}
+
+// admit stores s, or joins a live session for the same pair, and reports
+// whether the pair is held. Logging stays outside the lock.
+func (d *Demangler) admit(id string, s *session) (*session, bool) {
 	now := time.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	for _, existing := range d.sessions[id] {
+		if !now.After(existing.expires) && existing.samePair(s) {
+			existing.refs++
+			if s.expires.After(existing.expires) {
+				existing.expires = s.expires
+			}
+			return existing, true
+		}
+	}
 	total := 0
 	for key, list := range d.sessions {
 		list = slices.DeleteFunc(list, func(existing *session) bool {
@@ -89,24 +122,14 @@ func (d *Demangler) Admit(id string, host, guest netip.Addr, expires time.Time) 
 			d.sessions[key] = list
 		}
 	}
-	if total < maxDemanglerSessions {
-		d.sessions[id] = append(d.sessions[id], s)
-		for i, c := range s.clients {
-			d.tags[c.tag] = slot{s, i}
-		}
-	} else {
-		d.log.Warn("demangler session limit reached; pair not admitted", "limit", maxDemanglerSessions)
+	if total >= maxDemanglerSessions {
+		return s, false
 	}
-	return func() {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		d.forget(s)
-		if list := slices.DeleteFunc(d.sessions[id], func(existing *session) bool { return existing == s }); len(list) == 0 {
-			delete(d.sessions, id)
-		} else {
-			d.sessions[id] = list
-		}
+	d.sessions[id] = append(d.sessions[id], s)
+	for i, c := range s.clients {
+		d.tags[c.tag] = slot{s, i}
 	}
+	return s, true
 }
 
 // forget drops s's probe tags. Callers hold d.mu.
@@ -116,6 +139,10 @@ func (d *Demangler) forget(s *session) {
 			delete(d.tags, c.tag)
 		}
 	}
+}
+
+func (s *session) samePair(other *session) bool {
+	return s.ip == other.ip || s.ip == [2]netip.Addr{other.ip[1], other.ip[0]}
 }
 
 func (s *session) shares(other *session) bool {
