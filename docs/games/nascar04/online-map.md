@@ -32,6 +32,8 @@ The retail inbox keeps up to five messages per regular contact and one per tempo
 
 The lobby's peer ping and the disc's ProtoMangle library are separate from the race transport. The race code at `0x28aa18` selects CommSRP on one endpoint. In a blocked-direct PCSX2 test, the client timed out and returned to the lobby. A second handoff did not occur. Relay selection therefore happens before `+ses`. EA SPORTS Talk has its own transport through the `VOIPF.IRX` SIF RPC service `0x237`.
 
+The race code sends to fixed UDP ports on the `+ses` address, so the relay must receive the guest side on UDP 3658, the ProtoMangle port. The process-wide demangler owns that socket and hands every datagram that is not a ProtoMangle probe to the NASCAR relay. Whether `ADDR` can carry a port, which would let the relay move, has not been traced.
+
 The finish path at `0x2991d8` calls the report writer at `0x298488`. The report includes a UTC match timestamp derived from the lobby handoff. The server checks the authenticated reporter and both admitted drivers, then deduplicates the result before updating standings. A saved result may describe a disqualification or disconnect. The other driver can still be finishing, so the relay remains available briefly after the first recorded report.
 
 Rei Nation awards 10 points per head-to-head win. The original ranking formula has not been recovered. The server records starts, wins, losses, laps, track popularity, and the available disconnect and disqualification counters from accepted reports.

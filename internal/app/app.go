@@ -10,9 +10,11 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/connectivity"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
@@ -73,7 +75,31 @@ func (c Config) Select(registry []game.Definition) ([]game.Definition, error) {
 		}
 		selected = append(selected, d)
 	}
+	other := ""
+	for _, d := range selected {
+		if !usesDemangler(d) {
+			continue
+		}
+		for _, ep := range []struct {
+			protocol string
+			used     map[uint16]string
+		}{{"TCP", used}, {"UDP", usedUDP}} {
+			if prior, ok := ep.used[connectivity.DemanglerPort]; ok {
+				return nil, fmt.Errorf("%s port %d is shared by %s and the demangler", ep.protocol, connectivity.DemanglerPort, prior)
+			}
+		}
+		if d.DemanglerOther {
+			if other != "" {
+				return nil, fmt.Errorf("%s and %s both claim demangler UDP traffic", other, d.Key)
+			}
+			other = d.Key
+		}
+	}
 	return selected, nil
+}
+
+func usesDemangler(d game.Definition) bool {
+	return d.Demangler || d.DemanglerOther
 }
 
 type Store interface {
@@ -111,6 +137,19 @@ func Run(ctx context.Context, c Config, selected []game.Definition, store Store,
 		opts game.Options
 		def  game.Definition
 	}
+	var demangler *connectivity.Service
+	if slices.ContainsFunc(selected, usesDemangler) {
+		ln, err := bind(c.Bind, connectivity.DemanglerPort)
+		if err != nil {
+			return fmt.Errorf("bind demangler TCP %d: %w", connectivity.DemanglerPort, err)
+		}
+		s, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(c.Bind, connectivity.DemanglerPort)))
+		if err != nil {
+			return fmt.Errorf("bind demangler UDP %d: %w", connectivity.DemanglerPort, err)
+		}
+		packets = append(packets, s)
+		demangler = connectivity.NewService(c.PublicIP, ln, s)
+	}
 	var runtimes []title
 	for _, d := range selected {
 		ln, err := bind(c.Bind, d.TCPPort)
@@ -120,6 +159,9 @@ func Run(ctx context.Context, c Config, selected []game.Definition, store Store,
 		options := game.Options{PublicIP: c.PublicIP, TCPPort: d.TCPPort, Store: store,
 			Log: log.With("game", d.Key), Relay: c.Relay, RelayDir: c.RelayDir, RelayForce: c.RelayForce, SendRecoveryMail: c.SendRecoveryMail,
 			AuxTCP: make(map[uint16]net.Listener), UDP: make(map[uint16]*net.UDPConn)}
+		if usesDemangler(d) {
+			options.Demangler = demangler
+		}
 		for _, port := range d.AuxTCP {
 			if options.AuxTCP[port], err = bind(c.Bind, port); err != nil {
 				return fmt.Errorf("bind %s TCP %d: %w", d.Key, port, err)
@@ -162,6 +204,10 @@ func Run(ctx context.Context, c Config, selected []game.Definition, store Store,
 		}
 		return err
 	}}
+	if demangler != nil {
+		services = append(services, demangler.Services()...)
+		log.Info("demangler listeners ready", "port", connectivity.DemanglerPort, "public_ip", c.PublicIP)
+	}
 	for _, t := range runtimes {
 		handler := t.def.New(t.opts)
 		services = append(services, func(ctx context.Context) error {

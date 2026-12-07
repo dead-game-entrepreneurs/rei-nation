@@ -1,6 +1,8 @@
 package connectivity
 
 import (
+	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -58,5 +60,96 @@ func TestDemanglerAdmissionAndObservedEndpoints(t *testing.T) {
 	}
 	if d.Probe(hostUDP, []byte{0, 1, 2}) {
 		t.Fatal("opaque game datagram was consumed")
+	}
+}
+
+func TestDemanglerSessionIDsAreScopedByAddress(t *testing.T) {
+	d := NewDemangler(netip.MustParseAddr("192.0.2.10"), DemanglerPort)
+	addr := netip.MustParseAddr
+	lookup := func(ip string) string {
+		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=10.0.0.5&myPort=3658&version=1.0", nil)
+		r.RemoteAddr = netip.AddrPortFrom(addr(ip), 4242).String()
+		r.AddCookie(&http.Cookie{Name: "sessionID", Value: "shared"})
+		w := httptest.NewRecorder()
+		d.ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	tag := func(ip string) string {
+		_, tag, _ := strings.Cut(lookup(ip), "tag-0=")
+		tag, _, _ = strings.Cut(tag, "\n")
+		return tag
+	}
+	expires := time.Now().Add(time.Minute)
+	// Two titles can pick the same ID for unrelated pairs.
+	releaseA := d.Admit("shared", addr("198.51.100.1"), addr("198.51.100.2"), expires)
+	d.Admit("SHARED", addr("203.0.113.1"), addr("203.0.113.2"), expires)
+	firstA, firstB := tag("198.51.100.1"), tag("203.0.113.1")
+	if len(firstA) != 24 || len(firstB) != 24 || firstA == firstB {
+		t.Fatalf("pairs sharing an ID were not kept apart: %q %q", firstA, firstB)
+	}
+	// A new pair for the same host supersedes its earlier one only.
+	d.Admit("shared", addr("198.51.100.1"), addr("198.51.100.3"), expires)
+	if got := tag("198.51.100.1"); got == firstA || len(got) != 24 {
+		t.Fatalf("re-admitted host kept its old session: %q", got)
+	}
+	if got := lookup("198.51.100.2"); got != "status=failure\n" {
+		t.Fatalf("superseded guest still admitted: %q", got)
+	}
+	if got := tag("203.0.113.1"); got != firstB {
+		t.Fatalf("other title's pair changed: %q", got)
+	}
+	releaseA()
+	if got := tag("198.51.100.1"); len(got) != 24 {
+		t.Fatal("releasing a superseded pair removed its replacement")
+	}
+}
+
+func TestServeSplitsProbesFromOtherTraffic(t *testing.T) {
+	open := func() *net.UDPConn {
+		s, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:0")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		return s
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, client := open(), open()
+	s := NewService(netip.MustParseAddr("127.0.0.1"), ln, server)
+	got := make(chan string, 4)
+	if !s.HandleOther(func(_ netip.AddrPort, data []byte) { got <- string(data) }) {
+		t.Fatal("first claim refused")
+	}
+	if s.HandleOther(func(netip.AddrPort, []byte) {}) {
+		t.Fatal("second title claimed demangler UDP")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 2)
+	for _, serve := range s.Services() {
+		go func() { done <- serve(ctx) }()
+	}
+	to := server.LocalAddr().(*net.UDPAddr).AddrPort()
+	for _, packet := range []string{"tag=0123456789abcdef01234567\r\n", "sourceIP=10.0.0.5\r\n", "\x00race"} {
+		client.WriteToUDPAddrPort([]byte(packet), to)
+	}
+	select {
+	case data := <-got:
+		if data != "\x00race" {
+			t.Fatalf("probe reached the title handler: %q", data)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("game datagram was not handed to the title")
+	}
+	cancel()
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != 0 {
+		t.Fatalf("extra datagrams reached the title: %q", <-got)
 	}
 }

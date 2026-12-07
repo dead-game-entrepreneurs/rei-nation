@@ -11,13 +11,17 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const DemanglerPort uint16 = 3658
+
+const maxDemanglerSessions = 128
 
 // Demangler answers ProtoMangle v1 probes for a pair admitted by a game session.
 // Advertised peers come from observed UDP endpoints.
@@ -25,7 +29,8 @@ type Demangler struct {
 	publicIP netip.Addr
 	port     uint16
 	mu       sync.Mutex
-	sessions map[string]*session
+	// Titles choose session IDs independently, so one ID can name several pairs.
+	sessions map[string][]*session
 }
 
 type session struct {
@@ -42,34 +47,50 @@ type peer struct {
 }
 
 func NewDemangler(publicIP netip.Addr, port uint16) *Demangler {
-	return &Demangler{publicIP: publicIP, port: port, sessions: make(map[string]*session)}
+	return &Demangler{publicIP: publicIP, port: port, sessions: make(map[string][]*session)}
 }
 
+// Admit lets host and guest look each other up under id until expires. A new
+// pair replaces an older one with the same id that shares either address.
 func (d *Demangler) Admit(id string, host, guest netip.Addr, expires time.Time) func() {
 	id = strings.ToLower(id)
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	for key, existing := range d.sessions {
-		if time.Now().After(existing.expires) {
-			delete(d.sessions, key)
-		}
-	}
 	s := &session{ip: [2]netip.Addr{host, guest}, expires: expires}
 	for i := range s.clients {
 		var token [12]byte
 		rand.Read(token[:])
 		s.clients[i].tag = hex.EncodeToString(token[:])
 	}
-	if len(d.sessions) < 128 || d.sessions[id] != nil {
-		d.sessions[id] = s
+	now := time.Now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	total := 0
+	for key, list := range d.sessions {
+		list = slices.DeleteFunc(list, func(existing *session) bool {
+			return now.After(existing.expires) || key == id && existing.shares(s)
+		})
+		total += len(list)
+		if len(list) == 0 {
+			delete(d.sessions, key)
+		} else {
+			d.sessions[key] = list
+		}
+	}
+	if total < maxDemanglerSessions {
+		d.sessions[id] = append(d.sessions[id], s)
 	}
 	return func() {
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		if d.sessions[id] == s {
+		if list := slices.DeleteFunc(d.sessions[id], func(existing *session) bool { return existing == s }); len(list) == 0 {
 			delete(d.sessions, id)
+		} else {
+			d.sessions[id] = list
 		}
 	}
+}
+
+func (s *session) shares(other *session) bool {
+	return slices.Contains(other.ip[:], s.ip[0]) || slices.Contains(other.ip[:], s.ip[1])
 }
 
 func (d *Demangler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -102,8 +123,14 @@ func (d *Demangler) getPeer(r *http.Request, source netip.Addr) string {
 	now := time.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	s := d.sessions[strings.ToLower(strings.Trim(cookie.Value, "\""))]
-	if s == nil || now.After(s.expires) {
+	var s *session
+	for _, candidate := range slices.Backward(d.sessions[strings.ToLower(strings.Trim(cookie.Value, "\""))]) {
+		if !now.After(candidate.expires) && slices.Contains(candidate.ip[:], source) {
+			s = candidate
+			break
+		}
+	}
+	if s == nil {
 		return failure
 	}
 	i := -1
@@ -158,21 +185,62 @@ func (d *Demangler) Probe(from netip.AddrPort, data []byte) bool {
 	now := time.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for _, s := range d.sessions {
-		if now.After(s.expires) {
-			continue
-		}
-		for i := range s.clients {
-			p := &s.clients[i]
-			if p.tag == tag && p.local.IsValid() && s.ip[i] == from.Addr() {
-				if p.observed == from || now.Sub(p.seen) >= time.Minute {
-					p.observed, p.seen = from, now
+	for _, list := range d.sessions {
+		for _, s := range list {
+			if now.After(s.expires) {
+				continue
+			}
+			for i := range s.clients {
+				p := &s.clients[i]
+				if p.tag == tag && p.local.IsValid() && s.ip[i] == from.Addr() {
+					if p.observed == from || now.Sub(p.seen) >= time.Minute {
+						p.observed, p.seen = from, now
+					}
+					return true
 				}
-				return true
 			}
 		}
 	}
 	return true
+}
+
+// Service owns the ProtoMangle listeners for every title in the process.
+// Clients hardcode the port, so titles share one instance instead of binding it.
+type Service struct {
+	*Demangler
+	listener net.Listener
+	udp      *net.UDPConn
+	other    atomic.Pointer[func(netip.AddrPort, []byte)]
+}
+
+func NewService(publicIP netip.Addr, listener net.Listener, udp *net.UDPConn) *Service {
+	return &Service{Demangler: NewDemangler(publicIP, DemanglerPort), listener: listener, udp: udp}
+}
+
+// HandleOther claims UDP datagrams on the demangler port that are not probes.
+// Only one title may claim them; later claims return false.
+func (s *Service) HandleOther(h func(from netip.AddrPort, data []byte)) bool {
+	return s.other.CompareAndSwap(nil, &h)
+}
+
+// Conn is the demangler's UDP socket, for a title that answers from this port.
+func (s *Service) Conn() *net.UDPConn {
+	return s.udp
+}
+
+func (s *Service) Services() []func(context.Context) error {
+	return []func(context.Context) error{
+		func(ctx context.Context) error { return ServeHTTP(ctx, s.listener, s.Demangler) },
+		func(ctx context.Context) error {
+			return ServeUDP(ctx, s.udp, func(from netip.AddrPort, data []byte) {
+				if !s.Probe(from, data) {
+					if h := s.other.Load(); h != nil {
+						(*h)(from, data)
+					}
+				}
+			})
+		},
+	}
 }
 
 func ServeHTTP(ctx context.Context, listener net.Listener, h http.Handler) error {

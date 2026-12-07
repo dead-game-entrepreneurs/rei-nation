@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"regexp"
 	"strconv"
@@ -23,8 +24,9 @@ import (
 )
 
 func Definition() game.Definition {
-	return game.Definition{Key: gameKey, TCPPort: 10600, AuxTCP: []uint16{buddyPort, guestPort},
-		UDP: []uint16{guestPort, hostPort, peerPort}, New: func(opts game.Options) game.Runtime {
+	// Race packets to the guest arrive on the demangler's UDP port; see relay.go.
+	return game.Definition{Key: gameKey, TCPPort: 10600, AuxTCP: []uint16{buddyPort},
+		UDP: []uint16{hostPort, peerPort}, DemanglerOther: true, New: func(opts game.Options) game.Runtime {
 			rooms := initialRooms()
 			l := &lobby{
 				opts: opts, players: make(map[*aries.Client]*player), online: make(map[string]*player),
@@ -38,9 +40,13 @@ func Definition() game.Definition {
 					online: make(map[string]*buddyClient), lobbyOnline: make(map[string]*player),
 					pendingAuth: make(map[*aries.Client]time.Time)}
 			}
-			if opts.UDP[guestPort] != nil {
-				l.demangler = connectivity.NewDemangler(opts.PublicIP, guestPort)
-				l.relay = &raceRelay{mode: opts.Relay, sockets: opts.UDP, pairs: make(map[netip.Addr]*relayPair)}
+			if opts.Demangler != nil && opts.UDP[hostPort] != nil && opts.UDP[peerPort] != nil {
+				l.demangler = opts.Demangler
+				l.relay = &raceRelay{mode: opts.Relay, pairs: make(map[netip.Addr]*relayPair), sockets: map[uint16]*net.UDPConn{
+					guestPort: opts.Demangler.Conn(), hostPort: opts.UDP[hostPort], peerPort: opts.UDP[peerPort]}}
+				if !opts.Demangler.HandleOther(func(from netip.AddrPort, data []byte) { l.relay.forward(guestPort, from, data) }) {
+					opts.Log.Error("demangler UDP already claimed; race relay disabled on guest port")
+				}
 			}
 			return l
 		}}
@@ -55,16 +61,11 @@ func (l *lobby) Services() []func(context.Context) error {
 			return aries.ServeWithHeartbeat(ctx, l.opts.AuxTCP[buddyPort], l.buddy, "PING")
 		}, l.buddy.monitorConnections)
 	}
-	if l.demangler != nil {
-		services = append(services, func(ctx context.Context) error {
-			return connectivity.ServeHTTP(ctx, l.opts.AuxTCP[guestPort], l.demangler)
-		})
-		for _, port := range []uint16{guestPort, hostPort, peerPort} {
+	if l.relay != nil {
+		for _, port := range []uint16{hostPort, peerPort} {
 			services = append(services, func(ctx context.Context) error {
 				return connectivity.ServeUDP(ctx, l.opts.UDP[port], func(from netip.AddrPort, data []byte) {
-					if port != guestPort || !l.demangler.Probe(from, data) {
-						l.relay.forward(port, from, data)
-					}
+					l.relay.forward(port, from, data)
 				})
 			})
 		}
@@ -102,7 +103,7 @@ type lobby struct {
 	nextRoom   int
 	races      map[int64][]*raceSession // Recent matches by stable persona ID.
 	buddy      *messenger
-	demangler  *connectivity.Demangler
+	demangler  *connectivity.Service
 	relay      *raceRelay
 	stats      storage.RaceStore
 	identityMu sync.Mutex // Serializes persona selection and deletion.

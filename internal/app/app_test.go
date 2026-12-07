@@ -7,9 +7,12 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/connectivity"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/gera"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/nascar04"
 )
 
@@ -58,4 +61,31 @@ func TestFailedBindReleasesPreviouslyBoundHealthPort(t *testing.T) {
 		t.Fatal("health listener leaked after startup failed", err)
 	}
 	l.Close()
+}
+
+func TestSelectSharesDemanglerPort(t *testing.T) {
+	address := netip.MustParseAddr("127.0.0.1")
+	conf := Config{Games: "nascar04,gera,peer", Bind: address, PublicIP: address, HealthPort: 8086}
+	// A second ProtoMangle title must not collide with NASCAR on port 3658.
+	peer := game.Definition{Key: "peer", TCPPort: 20000, Demangler: true, New: func(game.Options) game.Runtime { return nil }}
+	registry := []game.Definition{nascar04.Definition(), gera.Definition(false), peer}
+	if got, err := conf.Select(registry); err != nil || len(got) != 3 {
+		t.Fatalf("select demangler titles: %v, %v", got, err)
+	}
+	for name, change := range map[string]func(*game.Definition){
+		"second UDP claim": func(d *game.Definition) { d.DemanglerOther = true },
+		"own TCP 3658":     func(d *game.Definition) { d.AuxTCP = []uint16{connectivity.DemanglerPort} },
+		"own UDP 3658":     func(d *game.Definition) { d.UDP = []uint16{connectivity.DemanglerPort} },
+	} {
+		invalid, pair := peer, conf
+		change(&invalid)
+		pair.Games = "nascar04,peer"
+		if _, err := pair.Select([]game.Definition{nascar04.Definition(), invalid}); err == nil || !strings.Contains(err.Error(), "demangler") {
+			t.Fatalf("%s: got %v", name, err)
+		}
+	}
+	conf.Games, conf.HealthPort = "nascar04", connectivity.DemanglerPort
+	if _, err := conf.Select(registry); err == nil {
+		t.Fatal("accepted health port on the demangler port")
+	}
 }

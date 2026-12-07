@@ -210,9 +210,9 @@ Treat this as a test service.
 
 - The relay has been tested only on loopback, not with consoles.
 - Voice chat uses ProtoMangle at `demangler.ea.com` on port 3658 (feature
-  `gera-ps2-2004`), which this title does not serve yet. Gameplay does not
-  depend on it. NASCAR 04's demangler uses the same port, so the two titles
-  cannot both serve it from one process as things stand.
+  `gera-ps2-2004`). The process now runs one shared demangler for every
+  title, but GoldenEye does not request it or admit pairs yet, because its
+  request format and session ID are untraced. Gameplay does not depend on it.
 - Stats, leaderboards and buddy lists are stored but have only synthetic
   tests so far. Players report their own stats, so leaderboards can be
   faked by a modified client. The account screen (`acct GetAccount` and

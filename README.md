@@ -128,8 +128,8 @@ Allow these ports for the features you use.
 | --- | --- |
 | TCP 10600 | Aries directory and lobby |
 | TCP 5000 | EA Messenger |
-| UDP 3658, 3659, 9999 | Peer relay |
-| TCP 3658 | ProtoMangle HTTP helper for compatible clients. This NASCAR race path does not use it. |
+| TCP and UDP 3658 | Shared ProtoMangle demangler, opened when a selected title uses it. NASCAR's race relay also receives guest traffic on UDP 3658. |
+| UDP 3659, 9999 | NASCAR peer relay |
 | TCP 18070 | TSFP FESL |
 | TCP and UDP 18071 | TSFP Theater and endpoint discovery |
 | TCP 18072 | TSFP Messenger |
