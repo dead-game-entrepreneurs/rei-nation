@@ -687,7 +687,6 @@ func (h *theater) joinResponse(c *aries.Client, m fesl.Message, tid string) {
 	gid := g.gid
 	lid := pending.lid
 	h.mu.Unlock()
-	defer voice.log(h, gid) // after the answers, so a slow log cannot delay them
 
 	if tid != "0" {
 		c.Send(fesl.Packet("EGRS", msgOK, field("TID", tid)))
@@ -696,6 +695,7 @@ func (h *theater) joinResponse(c *aries.Client, m fesl.Message, tid string) {
 		// A fallback approval waits briefly for the joiner to be in the room,
 		// then offers the host's relay port as the alternate address.
 		go func() {
+			defer voice.log(h, gid) // runs after the answer and the unlock below
 			var room *relay.Room
 			select {
 			case room = <-opening:
@@ -722,6 +722,7 @@ func (h *theater) joinResponse(c *aries.Client, m fesl.Message, tid string) {
 		return
 	}
 	h.sendJoinAnswer(c, joiner, self, lid, gid, pid, ticket, reason, primary, alternate, approved)
+	voice.log(h, gid) // after the answer, so a slow log cannot delay it
 }
 
 // sendJoinAnswer sends EGEG to the joiner; the host's own self-join gets it

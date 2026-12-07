@@ -70,7 +70,7 @@ func (d *Demangler) lookup(id string, source netip.Addr, local netip.AddrPort) (
 		for index, candidate := range s.clients {
 			if s.ip[index] == source && !candidate.local.IsValid() {
 				i = index
-				s.clients[i].local = local
+				s.clients[i].local, s.clients[i].claimed = local, now
 				break
 			}
 		}

@@ -200,37 +200,57 @@ func TestDemanglerVersionDispatch(t *testing.T) {
 func TestDemanglerSharesRepeatedPair(t *testing.T) {
 	d := NewDemangler(netip.MustParseAddr("192.0.2.10"), DemanglerPort)
 	host, guest := netip.MustParseAddr("198.51.100.1"), netip.MustParseAddr("198.51.100.2")
-	port := "6000"
-	admitted := func() bool {
+	lookup := func(port string) string {
 		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=10.0.0.5&myPort="+port+"&version=1.0", nil)
 		r.RemoteAddr = netip.AddrPortFrom(host, 4242).String()
 		r.AddCookie(&http.Cookie{Name: "sessionID", Value: "20gera30"})
 		w := httptest.NewRecorder()
 		d.ServeHTTP(w, r)
-		return strings.HasPrefix(w.Body.String(), "status=probe\n")
+		_, tag, ok := strings.Cut(w.Body.String(), "tag-0=")
+		tag, _, _ = strings.Cut(tag, "\n")
+		if !ok {
+			return ""
+		}
+		return tag
 	}
 	expires := time.Now().Add(time.Minute)
 	first, _ := d.Admit("20gera30", host, guest, expires)
-	if !admitted() {
+	pending := lookup("6000")
+	if pending == "" {
 		t.Fatal("first admission not visible")
 	}
-	// The console rejoins from a new LAN port before it ever probed.
+	// A console between its lookup and first probe keeps its slot and tag.
 	second, _ := d.Admit("20gera30", guest, host, expires)
-	port = "6001"
-	if !admitted() {
-		t.Fatal("a re-admitted pair kept a stale LAN binding")
-	}
 	if len(d.sessions["20gera30"]) != 1 {
 		t.Fatalf("repeated pair stored %d times", len(d.sessions["20gera30"]))
 	}
+	if got := lookup("6000"); got != pending {
+		t.Fatalf("pending slot lost its tag on re-admission: %q, want %q", got, pending)
+	}
+
+	// A console that never probed for a minute has abandoned the slot: a
+	// rejoin from a new LAN port takes it with a fresh tag.
+	d.sessions["20gera30"][0].clients[0].claimed = time.Now().Add(-2 * time.Minute)
+	third, _ := d.Admit("20gera30", host, guest, expires)
+	fresh := lookup("6001")
+	if fresh == "" || fresh == pending {
+		t.Fatalf("rejoin from a new LAN port got tag %q (old %q)", fresh, pending)
+	}
+	hostUDP := netip.AddrPortFrom(host, 41234)
+	d.Probe(hostUDP, []byte("sourceIP=10.0.0.5\r\nsourcePort=6000\r\ntag="+pending+"\r\n"))
+	if c := d.sessions["20gera30"][0].clients[0]; c.observed.IsValid() {
+		t.Fatalf("a late probe with the old tag bound %s", c.observed)
+	}
+
 	second()
 	second()
-	if !admitted() {
-		t.Fatal("releasing one admission withdrew the other")
+	third()
+	if lookup("6001") != fresh {
+		t.Fatal("releasing some admissions withdrew the last one")
 	}
 	first()
-	if admitted() || len(d.tags) != 0 {
-		t.Fatal("pair remained after both admissions released")
+	if lookup("6001") != "" || len(d.tags) != 0 {
+		t.Fatal("pair remained after every admission released")
 	}
 }
 

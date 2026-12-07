@@ -54,6 +54,17 @@ type peer struct {
 	local    netip.AddrPort
 	observed netip.AddrPort
 	seen     time.Time
+	claimed  time.Time // when a lookup bound local
+}
+
+// abandoned reports whether a slot's console stopped probing or never probed
+// after its lookup, so a rejoining console may take the slot.
+func (p *peer) abandoned(now time.Time) bool {
+	last := p.seen
+	if last.IsZero() {
+		last = p.claimed
+	}
+	return p.local.IsValid() && now.Sub(last) >= time.Minute
 }
 
 func NewDemangler(publicIP netip.Addr, port uint16) *Demangler {
@@ -69,9 +80,7 @@ func (d *Demangler) Admit(id string, host, guest netip.Addr, expires time.Time) 
 	id = strings.ToLower(id)
 	s := &session{ip: [2]netip.Addr{host, guest}, expires: expires, refs: 1}
 	for i := range s.clients {
-		var token [12]byte
-		rand.Read(token[:])
-		s.clients[i].tag = hex.EncodeToString(token[:])
+		s.clients[i].tag = newTag()
 	}
 	s, stored := d.admit(id, s)
 	return sync.OnceFunc(func() {
@@ -98,11 +107,13 @@ func (d *Demangler) admit(id string, s *session) (*session, bool) {
 	for _, existing := range d.sessions[id] {
 		if !now.After(existing.expires) && existing.samePair(s) {
 			existing.refs++
-			// A new admission may come from a console whose LAN endpoint
-			// changed; free slots whose last probe is stale so it can claim one.
+			// A rejoining console may have a new LAN endpoint. Free abandoned
+			// slots with a fresh tag, so a late probe cannot bind the old one.
 			for i := range existing.clients {
-				if c := &existing.clients[i]; now.Sub(c.seen) >= time.Minute {
-					c.local, c.observed = netip.AddrPort{}, netip.AddrPort{}
+				if c := &existing.clients[i]; c.abandoned(now) {
+					delete(d.tags, c.tag)
+					*c = peer{tag: newTag()}
+					d.tags[c.tag] = slot{existing, i}
 				}
 			}
 			if s.expires.After(existing.expires) {
@@ -135,6 +146,12 @@ func (d *Demangler) admit(id string, s *session) (*session, bool) {
 		d.tags[c.tag] = slot{s, i}
 	}
 	return s, true
+}
+
+func newTag() string {
+	var token [12]byte
+	rand.Read(token[:])
+	return hex.EncodeToString(token[:])
 }
 
 // forget drops s's probe tags. Callers hold d.mu.
