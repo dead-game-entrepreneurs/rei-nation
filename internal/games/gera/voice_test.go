@@ -114,10 +114,13 @@ func TestVoicePairsStopAtRetailSize(t *testing.T) {
 	for pid := 1; pid <= voiceSeats+1; pid++ {
 		p := &gamePlayer{uid: int64(pid), ip: "127.0.0.1"}
 		g.players[pid] = p
-		s.theater.admitVoice(g, p)
+		note := s.theater.admitVoice(g, p)
 		want := pid - 1
 		if pid > voiceSeats {
 			want = 0
+			if note.oversized != pid {
+				t.Fatalf("oversized note = %d, want %d", note.oversized, pid)
+			}
 		}
 		if len(p.voice) != want {
 			t.Fatalf("player %d has %d voice pairs, want %d", pid, len(p.voice), want)

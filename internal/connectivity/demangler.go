@@ -61,10 +61,11 @@ func NewDemangler(publicIP netip.Addr, port uint16) *Demangler {
 		sessions: make(map[string][]*session), tags: make(map[string]slot)}
 }
 
-// Admit lets host and guest look each other up under id until expires. The
-// same pair admitted again is shared until every admission releases it; a
-// different pair with the same id and either address replaces it.
-func (d *Demangler) Admit(id string, host, guest netip.Addr, expires time.Time) func() {
+// Admit lets host and guest look each other up under id until expires and
+// reports false when the session limit refused the pair. The same pair admitted
+// again is shared until every admission releases it; a different pair with the
+// same id and either address replaces it. Callers log, outside their own locks.
+func (d *Demangler) Admit(id string, host, guest netip.Addr, expires time.Time) (func(), bool) {
 	id = strings.ToLower(id)
 	s := &session{ip: [2]netip.Addr{host, guest}, expires: expires, refs: 1}
 	for i := range s.clients {
@@ -73,9 +74,6 @@ func (d *Demangler) Admit(id string, host, guest netip.Addr, expires time.Time) 
 		s.clients[i].tag = hex.EncodeToString(token[:])
 	}
 	s, stored := d.admit(id, s)
-	if !stored {
-		d.log.Warn("demangler session limit reached; pair not admitted", "limit", maxDemanglerSessions)
-	}
 	return sync.OnceFunc(func() {
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -88,7 +86,7 @@ func (d *Demangler) Admit(id string, host, guest netip.Addr, expires time.Time) 
 		} else {
 			d.sessions[id] = list
 		}
-	})
+	}), stored
 }
 
 // admit stores s, or joins a live session for the same pair, and reports

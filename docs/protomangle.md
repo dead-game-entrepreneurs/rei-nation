@@ -18,8 +18,10 @@ port 3658 and several titles can be enabled together.
   they share an address. Titles therefore pick IDs without coordinating.
 - Admitting the exact same pair again, such as two personas sharing two
   GoldenEye rooms, shares one session until every admission releases it.
-- Lookup misses and refused admissions are logged after the demangler lock is
-  released, so a slow log sink cannot hold up probes or NASCAR relay traffic.
+- `Admit` reports false when the session limit refuses a pair, and the title
+  logs it after releasing its own lock. Lookup misses are logged after the
+  demangler lock is released, so a slow log sink cannot hold up probes or
+  NASCAR relay traffic.
 - One title at most may claim the non-probe UDP on port 3658 with
   `HandleOther`. NASCAR 04 does, because its race code sends the guest side to
   that port (see the [NASCAR notes](games/nascar04/online-map.md)).

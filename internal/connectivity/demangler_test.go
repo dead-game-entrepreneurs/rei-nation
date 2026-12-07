@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,7 @@ func TestDemanglerAdmissionAndObservedEndpoints(t *testing.T) {
 	host := netip.MustParseAddr("198.51.100.1")
 	guest := netip.MustParseAddr("198.51.100.2")
 	d := NewDemangler(server, 3658)
-	cancel := d.Admit("host", host, guest, time.Now().Add(time.Minute))
+	cancel, _ := d.Admit("host", host, guest, time.Now().Add(time.Minute))
 	lookup := func(ip netip.Addr, name string) string {
 		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=10.0.0.5&myPort=3658&version=1.0", nil)
 		r.RemoteAddr = netip.AddrPortFrom(ip, 4242).String()
@@ -82,7 +83,7 @@ func TestDemanglerSessionIDsAreScopedByAddress(t *testing.T) {
 	}
 	expires := time.Now().Add(time.Minute)
 	// Two titles can pick the same ID for unrelated pairs.
-	releaseA := d.Admit("shared", addr("198.51.100.1"), addr("198.51.100.2"), expires)
+	releaseA, _ := d.Admit("shared", addr("198.51.100.1"), addr("198.51.100.2"), expires)
 	d.Admit("SHARED", addr("203.0.113.1"), addr("203.0.113.2"), expires)
 	firstA, firstB := tag("198.51.100.1"), tag("203.0.113.1")
 	if len(firstA) != 24 || len(firstB) != 24 || firstA == firstB {
@@ -208,8 +209,8 @@ func TestDemanglerSharesRepeatedPair(t *testing.T) {
 		return strings.HasPrefix(w.Body.String(), "status=probe\n")
 	}
 	expires := time.Now().Add(time.Minute)
-	first := d.Admit("20gera30", host, guest, expires)
-	second := d.Admit("20gera30", guest, host, expires)
+	first, _ := d.Admit("20gera30", host, guest, expires)
+	second, _ := d.Admit("20gera30", guest, host, expires)
 	if len(d.sessions["20gera30"]) != 1 {
 		t.Fatalf("repeated pair stored %d times", len(d.sessions["20gera30"]))
 	}
@@ -222,4 +223,20 @@ func TestDemanglerSharesRepeatedPair(t *testing.T) {
 	if admitted() || len(d.tags) != 0 {
 		t.Fatal("pair remained after both admissions released")
 	}
+}
+
+func TestDemanglerReportsRefusedPairs(t *testing.T) {
+	d := NewDemangler(netip.MustParseAddr("192.0.2.10"), DemanglerPort)
+	expires := time.Now().Add(time.Minute)
+	for i := range maxDemanglerSessions {
+		guest := netip.AddrFrom4([4]byte{198, 51, byte(i >> 8), byte(i)})
+		if _, ok := d.Admit("pair"+strconv.Itoa(i), netip.MustParseAddr("203.0.113.1"), guest, expires); !ok {
+			t.Fatalf("pair %d refused below the limit", i)
+		}
+	}
+	release, ok := d.Admit("one-too-many", netip.MustParseAddr("203.0.113.2"), netip.MustParseAddr("203.0.113.3"), expires)
+	if ok {
+		t.Fatal("pair past the session limit was reported as admitted")
+	}
+	release() // a refused pair's release must be safe to call
 }

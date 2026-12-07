@@ -661,10 +661,11 @@ func (h *theater) joinResponse(c *aries.Client, m fesl.Message, tid string) {
 		h.releaseRelay(g, pid)
 		opening = nil
 	}
+	var voice voiceNote
 	if approved {
 		pending.approvedAt = time.Now()
 		pending.entered = false
-		h.seat(g, pid, pending)
+		voice = h.seat(g, pid, pending)
 		if g.host.personaID != 0 && pending.uid != 0 && pending.uid != g.host.personaID {
 			if h.guests == nil {
 				h.guests = make(map[int64]map[int64]time.Time)
@@ -686,6 +687,7 @@ func (h *theater) joinResponse(c *aries.Client, m fesl.Message, tid string) {
 	gid := g.gid
 	lid := pending.lid
 	h.mu.Unlock()
+	voice.log(h, gid)
 
 	if tid != "0" {
 		c.Send(fesl.Packet("EGRS", msgOK, field("TID", tid)))
