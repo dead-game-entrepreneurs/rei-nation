@@ -103,6 +103,10 @@ func TestDemanglerSessionIDsAreScopedByAddress(t *testing.T) {
 	if got := tag("198.51.100.1"); len(got) != 24 {
 		t.Fatal("releasing a superseded pair removed its replacement")
 	}
+	// Probes find slots through the tag index, which must track live sessions.
+	if live := len(d.sessions["shared"]); len(d.tags) != 2*live || live != 2 {
+		t.Fatalf("%d tags for %d sessions", len(d.tags), live)
+	}
 }
 
 func TestServeSplitsProbesFromOtherTraffic(t *testing.T) {

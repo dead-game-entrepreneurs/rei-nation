@@ -43,11 +43,13 @@ session ID the client sent, so a live test can confirm a title's derivation.
 
 ## Limitations
 
-ProtoMangle 1.0 identifies a client only by its session cookie and public
-address. A different device behind the same public address that knows a pair's
-session ID can claim an unclaimed slot in that pair. This matters most behind
-carrier-grade NAT. The server cannot tell the devices apart without a secret
-that the stock clients do not send.
+ProtoMangle 1.0 identifies a client only by its session cookie, public address
+and reported LAN endpoint. A different device behind the same public address
+that knows a pair's session ID can claim an unclaimed slot in that pair. If it
+also knows a claimed slot's LAN endpoint, its lookup is answered as that slot,
+which can reveal the other peer's endpoint without a probe of its own. This
+matters most behind carrier-grade NAT. The server cannot tell the devices apart
+without a secret that the stock clients do not send.
 
 ## Version 1.0 wire format
 

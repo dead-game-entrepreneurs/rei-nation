@@ -124,3 +124,35 @@ func TestVoicePairsStopAtRetailSize(t *testing.T) {
 		}
 	}
 }
+
+func TestVoiceCountsUnseatedHostAndReplacedSeats(t *testing.T) {
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	demangler := connectivity.NewService(netip.MustParseAddr("192.0.2.10"), nil, nil, quiet)
+	s := Definition(false).New(game.Options{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: quiet,
+		Store: newMemStore(), Demangler: demangler}).(*server)
+	// The host has no seat yet, so seven guests already make eight talkers.
+	g := &hostedGame{gid: 1, hostIP: "127.0.0.1", host: identity{personaID: 99}, players: map[int]*gamePlayer{}}
+	for pid := 2; pid <= voiceSeats+1; pid++ {
+		p := &gamePlayer{uid: int64(pid), ip: "127.0.0.1"}
+		s.theater.seat(g, pid, p)
+		want := pid - 1 // the earlier guests plus the host
+		if pid > voiceSeats {
+			want = 0
+		}
+		if len(p.voice) != want {
+			t.Fatalf("guest %d has %d voice pairs, want %d", pid, len(p.voice), want)
+		}
+	}
+
+	// Re-approving the host seat must not leave the old occupant in guests' maps.
+	g = &hostedGame{gid: 2, hostIP: "127.0.0.1", host: identity{personaID: 1}, players: map[int]*gamePlayer{}}
+	guest := &gamePlayer{uid: 2, ip: "127.0.0.1"}
+	s.theater.seat(g, 1, &gamePlayer{uid: 1, ip: "127.0.0.1"})
+	s.theater.seat(g, 2, guest)
+	for range 3 {
+		s.theater.seat(g, 1, &gamePlayer{uid: 1, ip: "127.0.0.1"})
+	}
+	if len(guest.voice) != 1 {
+		t.Fatalf("guest keeps %d voice pairs after host seat replacements, want 1", len(guest.voice))
+	}
+}

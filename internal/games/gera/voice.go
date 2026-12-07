@@ -32,14 +32,20 @@ func (h *theater) admitVoice(g *hostedGame, p *gamePlayer) {
 	if d == nil || err != nil || p.uid == 0 {
 		return
 	}
-	if len(g.players) > voiceSeats {
-		h.srv.opts.Log.Warn("voice pairs skipped: game over retail size", "gid", g.gid, "players", len(g.players))
-		return
-	}
-	expires := time.Now().Add(voicePairLifetime)
 	hostSeated := false
 	for _, other := range g.players {
 		hostSeated = hostSeated || other.uid == g.host.personaID
+	}
+	talkers := len(g.players)
+	if !hostSeated {
+		talkers++ // an unseated host still gets a pair with every guest
+	}
+	if talkers > voiceSeats {
+		h.srv.opts.Log.Warn("voice pairs skipped: game over retail size", "gid", g.gid, "players", talkers)
+		return
+	}
+	expires := time.Now().Add(voicePairLifetime)
+	for _, other := range g.players {
 		otherIP, err := netip.ParseAddr(other.ip)
 		if other == p || other.uid == 0 || other.uid == p.uid || err != nil {
 			continue
@@ -59,6 +65,16 @@ func (p *gamePlayer) addVoice(other *gamePlayer, release func()) {
 		p.voice = make(map[*gamePlayer]func())
 	}
 	p.voice[other] = release
+}
+
+// seat puts p in g's seat pid with its voice pairs. A re-approved seat
+// replaces its occupant, whose pairs go first. Callers hold h.mu.
+func (h *theater) seat(g *hostedGame, pid int, p *gamePlayer) {
+	if old := g.players[pid]; old != nil {
+		releaseVoice(old)
+	}
+	g.players[pid] = p
+	h.admitVoice(g, p)
 }
 
 // releaseVoice withdraws p's demangler pairs and drops them from the other

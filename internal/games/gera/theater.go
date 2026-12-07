@@ -664,8 +664,7 @@ func (h *theater) joinResponse(c *aries.Client, m fesl.Message, tid string) {
 	if approved {
 		pending.approvedAt = time.Now()
 		pending.entered = false
-		g.players[pid] = pending
-		h.admitVoice(g, pending)
+		h.seat(g, pid, pending)
 		if g.host.personaID != 0 && pending.uid != 0 && pending.uid != g.host.personaID {
 			if h.guests == nil {
 				h.guests = make(map[int64]map[int64]time.Time)

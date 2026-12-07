@@ -33,6 +33,13 @@ type Demangler struct {
 	mu       sync.Mutex
 	// Titles choose session IDs independently, so one ID can name several pairs.
 	sessions map[string][]*session
+	// tags finds a probe's slot without scanning every session under the lock.
+	tags map[string]slot
+}
+
+type slot struct {
+	s *session
+	i int
 }
 
 type session struct {
@@ -50,7 +57,7 @@ type peer struct {
 
 func NewDemangler(publicIP netip.Addr, port uint16) *Demangler {
 	return &Demangler{publicIP: publicIP, port: port, log: slog.New(slog.DiscardHandler),
-		sessions: make(map[string][]*session)}
+		sessions: make(map[string][]*session), tags: make(map[string]slot)}
 }
 
 // Admit lets host and guest look each other up under id until expires. A new
@@ -69,7 +76,11 @@ func (d *Demangler) Admit(id string, host, guest netip.Addr, expires time.Time) 
 	total := 0
 	for key, list := range d.sessions {
 		list = slices.DeleteFunc(list, func(existing *session) bool {
-			return now.After(existing.expires) || key == id && existing.shares(s)
+			stale := now.After(existing.expires) || key == id && existing.shares(s)
+			if stale {
+				d.forget(existing)
+			}
+			return stale
 		})
 		total += len(list)
 		if len(list) == 0 {
@@ -80,16 +91,29 @@ func (d *Demangler) Admit(id string, host, guest netip.Addr, expires time.Time) 
 	}
 	if total < maxDemanglerSessions {
 		d.sessions[id] = append(d.sessions[id], s)
+		for i, c := range s.clients {
+			d.tags[c.tag] = slot{s, i}
+		}
 	} else {
 		d.log.Warn("demangler session limit reached; pair not admitted", "limit", maxDemanglerSessions)
 	}
 	return func() {
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		d.forget(s)
 		if list := slices.DeleteFunc(d.sessions[id], func(existing *session) bool { return existing == s }); len(list) == 0 {
 			delete(d.sessions, id)
 		} else {
 			d.sessions[id] = list
+		}
+	}
+}
+
+// forget drops s's probe tags. Callers hold d.mu.
+func (d *Demangler) forget(s *session) {
+	for i, c := range s.clients {
+		if d.tags[c.tag] == (slot{s, i}) {
+			delete(d.tags, c.tag)
 		}
 	}
 }
@@ -155,20 +179,9 @@ func (d *Demangler) Probe(from netip.AddrPort, data []byte) bool {
 	now := time.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for _, list := range d.sessions {
-		for _, s := range list {
-			if now.After(s.expires) {
-				continue
-			}
-			for i := range s.clients {
-				p := &s.clients[i]
-				if p.tag == tag && p.local.IsValid() && s.ip[i] == from.Addr() {
-					if p.observed == from || now.Sub(p.seen) >= time.Minute {
-						p.observed, p.seen = from, now
-					}
-					return true
-				}
-			}
+	if ref, ok := d.tags[tag]; ok && !now.After(ref.s.expires) && ref.s.ip[ref.i] == from.Addr() {
+		if p := &ref.s.clients[ref.i]; p.local.IsValid() && (p.observed == from || now.Sub(p.seen) >= time.Minute) {
+			p.observed, p.seen = from, now
 		}
 	}
 	return true
