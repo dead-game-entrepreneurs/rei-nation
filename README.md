@@ -90,11 +90,12 @@ address=/ps2nascar04.ea.com/192.0.2.10
 
 Replace `192.0.2.10` with your server address. The line above is for dnsmasq. Use [configs/nascar04.dns.yaml](configs/nascar04.dns.yaml) for revive-dns.
 
-For GoldenEye: Rogue Agent, add `gera` to `REI_NATION_GAMES` and point both FESL names at the server. Use [configs/gera.dns.yaml](configs/gera.dns.yaml) for revive-dns.
+For GoldenEye: Rogue Agent, add `gera` to `REI_NATION_GAMES` and point both FESL names at the server. Voice chat also looks up `demangler.ea.com`. Use [configs/gera.dns.yaml](configs/gera.dns.yaml) for revive-dns.
 
 ```text
 address=/gera.en_US.fesl.ea.com/192.0.2.10
 address=/gera.fesl.ea.com/192.0.2.10
+address=/demangler.ea.com/192.0.2.10
 ```
 
 Configure the PS2 network profile or PCSX2 to use your resolver and keep DNAS routing configured separately.
@@ -128,7 +129,7 @@ Allow these ports for the features you use.
 | --- | --- |
 | TCP 10600 | Aries directory and lobby |
 | TCP 5000 | EA Messenger |
-| TCP and UDP 3658 | Shared ProtoMangle demangler, opened when a selected title uses it. NASCAR's race relay also receives guest traffic on UDP 3658. |
+| TCP and UDP 3658 | Shared [ProtoMangle demangler](docs/protomangle.md) for GoldenEye voice chat, opened when a selected title uses it. NASCAR's race relay also receives guest traffic on UDP 3658. |
 | UDP 3659, 9999 | NASCAR peer relay |
 | TCP 18070 | TSFP FESL |
 | TCP and UDP 18071 | TSFP Theater and endpoint discovery |

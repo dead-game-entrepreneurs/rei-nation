@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -21,13 +22,14 @@ import (
 
 const DemanglerPort uint16 = 3658
 
-const maxDemanglerSessions = 128
+const maxDemanglerSessions = 1024
 
 // Demangler answers ProtoMangle v1 probes for a pair admitted by a game session.
 // Advertised peers come from observed UDP endpoints.
 type Demangler struct {
 	publicIP netip.Addr
 	port     uint16
+	log      *slog.Logger
 	mu       sync.Mutex
 	// Titles choose session IDs independently, so one ID can name several pairs.
 	sessions map[string][]*session
@@ -47,7 +49,8 @@ type peer struct {
 }
 
 func NewDemangler(publicIP netip.Addr, port uint16) *Demangler {
-	return &Demangler{publicIP: publicIP, port: port, sessions: make(map[string][]*session)}
+	return &Demangler{publicIP: publicIP, port: port, log: slog.New(slog.DiscardHandler),
+		sessions: make(map[string][]*session)}
 }
 
 // Admit lets host and guest look each other up under id until expires. A new
@@ -93,15 +96,26 @@ func (s *session) shares(other *session) bool {
 	return slices.Contains(other.ip[:], s.ip[0]) || slices.Contains(other.ip[:], s.ip[1])
 }
 
+// versions maps the ProtoMangle version a client sends to its HTTP handler.
+// Add a revision only from a client trace; see docs/protomangle.md.
+var versions = map[string]func(*Demangler, *http.Request, netip.Addr) (string, bool){
+	"1.0": (*Demangler).serveV1,
+}
+
 func (d *Demangler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Older clients read the key/value body directly and expect a fixed size.
 	body := "status=failure\n"
-	if source, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/getPeerAddress":
-			body = d.getPeer(r, source.Addr().Unmap())
-		case r.Method == http.MethodPost && r.URL.Path == "/connectionStatus":
-			body = ""
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if source, err := netip.ParseAddrPort(r.RemoteAddr); err == nil && r.ParseForm() == nil {
+		version := r.Form.Get("version")
+		if serve, ok := versions[version]; !ok {
+			d.log.Warn("demangler request with unknown version", "source", source.Addr().Unmap(),
+				"method", r.Method, "path", clip(r.URL.Path), "version", clip(version))
+		} else if reply, handled := serve(d, r, source.Addr().Unmap()); handled {
+			body = reply
+		} else {
+			d.log.Warn("demangler request with unknown path", "source", source.Addr().Unmap(),
+				"method", r.Method, "path", clip(r.URL.Path), "version", version)
 		}
 	}
 	w.Header().Set("Content-Type", "text/plain")
@@ -110,58 +124,12 @@ func (d *Demangler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, body)
 }
 
-func (d *Demangler) getPeer(r *http.Request, source netip.Addr) string {
-	const failure = "status=failure\n"
-	cookie, err := r.Cookie("sessionID")
-	q := r.URL.Query()
-	localIP, ipErr := netip.ParseAddr(q.Get("myIP"))
-	localPort, portErr := strconv.ParseUint(q.Get("myPort"), 10, 16)
-	if err != nil || ipErr != nil || !localIP.Is4() || portErr != nil || localPort == 0 || q.Get("version") != "1.0" {
-		return failure
+// clip bounds client-chosen text before it reaches the log, which escapes it.
+func clip(s string) string {
+	if len(s) > 64 {
+		return s[:64]
 	}
-	local := netip.AddrPortFrom(localIP, uint16(localPort))
-	now := time.Now()
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	var s *session
-	for _, candidate := range slices.Backward(d.sessions[strings.ToLower(strings.Trim(cookie.Value, "\""))]) {
-		if !now.After(candidate.expires) && slices.Contains(candidate.ip[:], source) {
-			s = candidate
-			break
-		}
-	}
-	if s == nil {
-		return failure
-	}
-	i := -1
-	for index, candidate := range s.clients {
-		if s.ip[index] == source && candidate.local == local {
-			i = index
-			break
-		}
-	}
-	if i == -1 {
-		for index, candidate := range s.clients {
-			if s.ip[index] == source && !candidate.local.IsValid() {
-				i = index
-				s.clients[i].local = local
-				break
-			}
-		}
-	}
-	if i == -1 {
-		return failure
-	}
-	me, other := s.clients[i], s.clients[1-i]
-	if now.Sub(me.seen) < time.Minute && now.Sub(other.seen) < time.Minute {
-		addr := other.observed
-		if s.ip[0] == s.ip[1] && other.local.Addr().IsPrivate() {
-			addr = other.local
-		}
-		return fmt.Sprintf("status=success\npeerIP=%s\npeerPort=%d\n", addr.Addr(), addr.Port())
-	}
-	return fmt.Sprintf("status=probe\ntargetIP-0=%s\ntargetPort-0=%d\ntag-0=%s\nsendCount-0=4\nsourcePort-0=%d\n",
-		d.publicIP, d.port, me.tag, localPort)
+	return s
 }
 
 // Probe returns true for ProtoMangle datagrams, including invalid and expired tags.
@@ -213,8 +181,10 @@ type Service struct {
 	other    atomic.Pointer[func(netip.AddrPort, []byte)]
 }
 
-func NewService(publicIP netip.Addr, listener net.Listener, udp *net.UDPConn) *Service {
-	return &Service{Demangler: NewDemangler(publicIP, DemanglerPort), listener: listener, udp: udp}
+func NewService(publicIP netip.Addr, listener net.Listener, udp *net.UDPConn, log *slog.Logger) *Service {
+	d := NewDemangler(publicIP, DemanglerPort)
+	d.log = log
+	return &Service{Demangler: d, listener: listener, udp: udp}
 }
 
 // HandleOther claims UDP datagrams on the demangler port that are not probes.

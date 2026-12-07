@@ -1,0 +1,82 @@
+package connectivity
+
+import (
+	"fmt"
+	"net/http"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// serveV1 answers ProtoMangle 1.0, the DirtySock revision NASCAR 04 and
+// GoldenEye ship. The wire format is described in docs/protomangle.md.
+func (d *Demangler) serveV1(r *http.Request, source netip.Addr) (string, bool) {
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/getPeerAddress":
+		return d.getPeer(r, source), true
+	case r.Method == http.MethodPost && r.URL.Path == "/connectionStatus":
+		d.log.Info("demangler connection status", "source", source, "status", clip(r.Form.Get("status")),
+			"feature", clip(r.Form.Get("gameFeatureID")), "latency", clip(r.Form.Get("latency")))
+		return "", true
+	}
+	return "", false
+}
+
+func (d *Demangler) getPeer(r *http.Request, source netip.Addr) string {
+	const failure = "status=failure\n"
+	cookie, err := r.Cookie("sessionID")
+	localIP, ipErr := netip.ParseAddr(r.Form.Get("myIP"))
+	localPort, portErr := strconv.ParseUint(r.Form.Get("myPort"), 10, 16)
+	if err != nil || ipErr != nil || !localIP.Is4() || portErr != nil || localPort == 0 {
+		return failure
+	}
+	local := netip.AddrPortFrom(localIP, uint16(localPort))
+	now := time.Now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	id := strings.ToLower(strings.Trim(cookie.Value, "\""))
+	var s *session
+	for _, candidate := range slices.Backward(d.sessions[id]) {
+		if !now.After(candidate.expires) && slices.Contains(candidate.ip[:], source) {
+			s = candidate
+			break
+		}
+	}
+	if s == nil {
+		// Titles derive the ID from persona names or IDs; logging it lets a
+		// live test confirm the derivation.
+		d.log.Info("demangler lookup missed", "source", source, "session", clip(id))
+		return failure
+	}
+	i := -1
+	for index, candidate := range s.clients {
+		if s.ip[index] == source && candidate.local == local {
+			i = index
+			break
+		}
+	}
+	if i == -1 {
+		for index, candidate := range s.clients {
+			if s.ip[index] == source && !candidate.local.IsValid() {
+				i = index
+				s.clients[i].local = local
+				break
+			}
+		}
+	}
+	if i == -1 {
+		return failure
+	}
+	me, other := s.clients[i], s.clients[1-i]
+	if now.Sub(me.seen) < time.Minute && now.Sub(other.seen) < time.Minute {
+		addr := other.observed
+		if s.ip[0] == s.ip[1] && other.local.Addr().IsPrivate() {
+			addr = other.local
+		}
+		return fmt.Sprintf("status=success\npeerIP=%s\npeerPort=%d\n", addr.Addr(), addr.Port())
+	}
+	return fmt.Sprintf("status=probe\ntargetIP-0=%s\ntargetPort-0=%d\ntag-0=%s\nsendCount-0=4\nsourcePort-0=%d\n",
+		d.publicIP, d.port, me.tag, localPort)
+}

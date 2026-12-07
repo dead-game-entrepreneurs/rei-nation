@@ -2,6 +2,7 @@ package connectivity
 
 import (
 	"context"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -118,7 +119,7 @@ func TestServeSplitsProbesFromOtherTraffic(t *testing.T) {
 		t.Fatal(err)
 	}
 	server, client := open(), open()
-	s := NewService(netip.MustParseAddr("127.0.0.1"), ln, server)
+	s := NewService(netip.MustParseAddr("127.0.0.1"), ln, server, slog.New(slog.DiscardHandler))
 	got := make(chan string, 4)
 	if !s.HandleOther(func(_ netip.AddrPort, data []byte) { got <- string(data) }) {
 		t.Fatal("first claim refused")
@@ -151,5 +152,40 @@ func TestServeSplitsProbesFromOtherTraffic(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Fatalf("extra datagrams reached the title: %q", <-got)
+	}
+}
+
+func TestDemanglerVersionDispatch(t *testing.T) {
+	var logs strings.Builder
+	d := NewDemangler(netip.MustParseAddr("192.0.2.10"), DemanglerPort)
+	d.log = slog.New(slog.NewTextHandler(&logs, nil))
+	serve := func(method, target, body string) string {
+		r := httptest.NewRequest(method, target, strings.NewReader(body))
+		r.RemoteAddr = "198.51.100.1:4242"
+		if body != "" {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		w := httptest.NewRecorder()
+		d.ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	// GoldenEye's DirtySock posts its status as a form body, not a query.
+	status := "myIP=10.0.0.5&myPort=3658&version=1.0&status=connected&gameFeatureID=gera-ps2-2004&latency=40"
+	if got := serve("POST", "/connectionStatus", status); got != "" {
+		t.Fatalf("connection status reply: %q", got)
+	}
+	if !strings.Contains(logs.String(), "feature=gera-ps2-2004") || !strings.Contains(logs.String(), "status=connected") {
+		t.Fatalf("connection status not logged: %s", logs.String())
+	}
+	logs.Reset()
+	if got := serve("GET", "/getPeerAddress?myIP=10.0.0.5&myPort=3658&version=2.0", ""); got != "status=failure\n" {
+		t.Fatalf("unknown version reply: %q", got)
+	}
+	if !strings.Contains(logs.String(), "unknown version") || !strings.Contains(logs.String(), `2.0`) {
+		t.Fatalf("unknown version not logged: %s", logs.String())
+	}
+	logs.Reset()
+	if got := serve("GET", "/somethingElse?version=1.0", ""); got != "status=failure\n" || !strings.Contains(logs.String(), "unknown path") {
+		t.Fatalf("unknown path: reply %q, logs %s", got, logs.String())
 	}
 }

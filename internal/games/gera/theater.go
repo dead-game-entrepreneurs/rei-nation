@@ -106,8 +106,9 @@ type gamePlayer struct {
 	attrs   map[string]string
 
 	approvedAt time.Time
-	relayMode  string // "", "fallback" or "relay"
-	relayed    bool   // the host was given this player's relay address
+	relayMode  string   // "", "fallback" or "relay"
+	relayed    bool     // the host was given this player's relay address
+	voice      []func() // demangler pairs, released when the player leaves
 	// opening delivers the fallback room (or nil) once the joiner is in it.
 	opening chan *relay.Room
 }
@@ -160,6 +161,7 @@ func (h *theater) leaveGame(g *hostedGame, c *aries.Client) []kick {
 		if p.writer == c {
 			h.noteFailedJoin(g, pid, p)
 			h.releaseRelay(g, pid)
+			releaseVoice(p)
 			delete(g.players, pid)
 			if c != g.owner {
 				out = append(out, kick{host: g.owner, gid: g.gid, pid: pid})
@@ -210,6 +212,9 @@ func (h *theater) closeGame(g *hostedGame) []removal {
 	if g.relayRoom != nil {
 		go h.srv.relays.CloseRoom(g.relayRoom)
 		g.relayRoom = nil
+	}
+	for _, p := range g.players {
+		releaseVoice(p)
 	}
 	var out []removal
 	seen := map[*aries.Client]bool{g.owner: true}
@@ -660,6 +665,7 @@ func (h *theater) joinResponse(c *aries.Client, m fesl.Message, tid string) {
 		pending.approvedAt = time.Now()
 		pending.entered = false
 		g.players[pid] = pending
+		h.admitVoice(g, pending)
 		if g.host.personaID != 0 && pending.uid != 0 && pending.uid != g.host.personaID {
 			if h.guests == nil {
 				h.guests = make(map[int64]map[int64]time.Time)
@@ -760,6 +766,9 @@ func (h *theater) playerLeft(c *aries.Client, m fesl.Message, tid string) {
 	for _, g := range h.games {
 		if g.owner == c {
 			h.releaseRelay(g, pid)
+			if p := g.players[pid]; p != nil {
+				releaseVoice(p)
+			}
 			delete(g.players, pid)
 			delete(g.pending, pid)
 		}

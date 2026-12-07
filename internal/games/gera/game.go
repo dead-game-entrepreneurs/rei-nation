@@ -49,7 +49,7 @@ func Definition(relayControl bool) game.Definition {
 		aux = append(aux, relayControlPort)
 	}
 	return game.Definition{Key: gameKey, TCPPort: feslPort, AuxTCP: aux,
-		UDP: []uint16{theaterPort},
+		UDP: []uint16{theaterPort}, Demangler: true,
 		New: func(opts game.Options) game.Runtime {
 			s := &server{opts: opts, sessions: make(map[*aries.Client]*account), keys: make(map[string]keyEntry),
 				clientKeys: make(map[*aries.Client][]string)}

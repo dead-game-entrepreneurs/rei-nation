@@ -148,7 +148,7 @@ func Run(ctx context.Context, c Config, selected []game.Definition, store Store,
 			return fmt.Errorf("bind demangler UDP %d: %w", connectivity.DemanglerPort, err)
 		}
 		packets = append(packets, s)
-		demangler = connectivity.NewService(c.PublicIP, ln, s)
+		demangler = connectivity.NewService(c.PublicIP, ln, s, log.With("service", "demangler"))
 	}
 	var runtimes []title
 	for _, d := range selected {
