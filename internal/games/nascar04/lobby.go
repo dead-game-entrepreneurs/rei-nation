@@ -388,7 +388,7 @@ func (l *lobby) challenge(p *player, f map[string]string) {
 		release, ok := l.demangler.Admit(strings.ToLower(host.persona), hostIP, guestIP, now.Add(20*time.Minute))
 		race.release = append(race.release, release)
 		if !ok {
-			l.opts.Log.Warn("demangler session limit reached; race pair not admitted")
+			l.refusedPairs++
 		}
 	}
 	var random [4]byte

@@ -200,8 +200,9 @@ func TestDemanglerVersionDispatch(t *testing.T) {
 func TestDemanglerSharesRepeatedPair(t *testing.T) {
 	d := NewDemangler(netip.MustParseAddr("192.0.2.10"), DemanglerPort)
 	host, guest := netip.MustParseAddr("198.51.100.1"), netip.MustParseAddr("198.51.100.2")
+	port := "6000"
 	admitted := func() bool {
-		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=10.0.0.5&myPort=6000&version=1.0", nil)
+		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=10.0.0.5&myPort="+port+"&version=1.0", nil)
 		r.RemoteAddr = netip.AddrPortFrom(host, 4242).String()
 		r.AddCookie(&http.Cookie{Name: "sessionID", Value: "20gera30"})
 		w := httptest.NewRecorder()
@@ -210,7 +211,15 @@ func TestDemanglerSharesRepeatedPair(t *testing.T) {
 	}
 	expires := time.Now().Add(time.Minute)
 	first, _ := d.Admit("20gera30", host, guest, expires)
+	if !admitted() {
+		t.Fatal("first admission not visible")
+	}
+	// The console rejoins from a new LAN port before it ever probed.
 	second, _ := d.Admit("20gera30", guest, host, expires)
+	port = "6001"
+	if !admitted() {
+		t.Fatal("a re-admitted pair kept a stale LAN binding")
+	}
 	if len(d.sessions["20gera30"]) != 1 {
 		t.Fatalf("repeated pair stored %d times", len(d.sessions["20gera30"]))
 	}

@@ -98,6 +98,13 @@ func (d *Demangler) admit(id string, s *session) (*session, bool) {
 	for _, existing := range d.sessions[id] {
 		if !now.After(existing.expires) && existing.samePair(s) {
 			existing.refs++
+			// A new admission may come from a console whose LAN endpoint
+			// changed; free slots whose last probe is stale so it can claim one.
+			for i := range existing.clients {
+				if c := &existing.clients[i]; now.Sub(c.seen) >= time.Minute {
+					c.local, c.observed = netip.AddrPort{}, netip.AddrPort{}
+				}
+			}
 			if s.expires.After(existing.expires) {
 				existing.expires = s.expires
 			}

@@ -687,7 +687,7 @@ func (h *theater) joinResponse(c *aries.Client, m fesl.Message, tid string) {
 	gid := g.gid
 	lid := pending.lid
 	h.mu.Unlock()
-	voice.log(h, gid)
+	defer voice.log(h, gid) // after the answers, so a slow log cannot delay them
 
 	if tid != "0" {
 		c.Send(fesl.Packet("EGRS", msgOK, field("TID", tid)))

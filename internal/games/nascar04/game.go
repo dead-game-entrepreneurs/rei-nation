@@ -109,6 +109,9 @@ type lobby struct {
 	identityMu sync.Mutex // Serializes persona selection and deletion.
 	accounts   storage.AccountManagementStore
 	reports    storage.ReportStore
+
+	// refusedPairs counts demangler refusals so Handle logs them after l.mu.
+	refusedPairs int
 }
 
 func (l *lobby) Handle(ctx context.Context, c *aries.Client, f aries.Frame) {
@@ -190,8 +193,13 @@ func (l *lobby) Handle(ctx context.Context, c *aries.Client, f aries.Frame) {
 		l.reportPlayer(ctx, p, fields["PERS"])
 	default:
 		l.mu.Lock()
-		defer l.mu.Unlock()
 		l.handleLobby(p, f.Tag, fields)
+		refused := l.refusedPairs
+		l.refusedPairs = 0
+		l.mu.Unlock()
+		if refused > 0 {
+			l.opts.Log.Warn("demangler session limit reached; race pair not admitted", "conn", c.ID())
+		}
 	}
 }
 
