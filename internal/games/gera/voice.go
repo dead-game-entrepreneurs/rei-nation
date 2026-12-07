@@ -3,13 +3,17 @@ package gera
 import (
 	"net/netip"
 	"strconv"
-	"sync"
 	"time"
 )
 
-// voicePairLifetime bounds a pair the client never released, such as one
-// whose player vanished without a Theater notice.
-const voicePairLifetime = 3 * time.Hour
+const (
+	// voicePairLifetime bounds a pair the client never released, such as one
+	// whose player vanished without a Theater notice.
+	voicePairLifetime = 3 * time.Hour
+	// voiceSeats is the retail match size. Larger host-claimed rooms get no
+	// more voice pairs, so one game holds at most 28 demangler sessions.
+	voiceSeats = 8
+)
 
 // voiceSessionID mirrors the client's "%ligera%li" ProtoMangle session ID,
 // smaller user ID first; see docs/games/gera/internet-play.md.
@@ -28,6 +32,10 @@ func (h *theater) admitVoice(g *hostedGame, p *gamePlayer) {
 	if d == nil || err != nil || p.uid == 0 {
 		return
 	}
+	if len(g.players) > voiceSeats {
+		h.srv.opts.Log.Warn("voice pairs skipped: game over retail size", "gid", g.gid, "players", len(g.players))
+		return
+	}
 	expires := time.Now().Add(voicePairLifetime)
 	hostSeated := false
 	for _, other := range g.players {
@@ -36,20 +44,31 @@ func (h *theater) admitVoice(g *hostedGame, p *gamePlayer) {
 		if other == p || other.uid == 0 || other.uid == p.uid || err != nil {
 			continue
 		}
-		release := sync.OnceFunc(d.Admit(voiceSessionID(p.uid, other.uid), otherIP, ip, expires))
-		p.voice = append(p.voice, release)
-		other.voice = append(other.voice, release)
+		release := d.Admit(voiceSessionID(p.uid, other.uid), otherIP, ip, expires)
+		p.addVoice(other, release)
+		other.addVoice(p, release)
 	}
-	// The host talks too even before its own seat is approved.
+	// The host talks too before its own seat is approved; nil keys that pair.
 	if hostIP, err := netip.ParseAddr(g.hostIP); !hostSeated && err == nil && g.host.personaID != 0 && g.host.personaID != p.uid {
-		p.voice = append(p.voice, sync.OnceFunc(d.Admit(voiceSessionID(p.uid, g.host.personaID), hostIP, ip, expires)))
+		p.addVoice(nil, d.Admit(voiceSessionID(p.uid, g.host.personaID), hostIP, ip, expires))
 	}
 }
 
-// releaseVoice withdraws p's demangler pairs. Callers hold h.mu.
+func (p *gamePlayer) addVoice(other *gamePlayer, release func()) {
+	if p.voice == nil {
+		p.voice = make(map[*gamePlayer]func())
+	}
+	p.voice[other] = release
+}
+
+// releaseVoice withdraws p's demangler pairs and drops them from the other
+// members' seats. Callers hold h.mu.
 func releaseVoice(p *gamePlayer) {
-	for _, release := range p.voice {
+	for other, release := range p.voice {
 		release()
+		if other != nil {
+			delete(other.voice, p)
+		}
 	}
 	p.voice = nil
 }

@@ -129,7 +129,7 @@ Allow these ports for the features you use.
 | --- | --- |
 | TCP 10600 | Aries directory and lobby |
 | TCP 5000 | EA Messenger |
-| TCP and UDP 3658 | Shared [ProtoMangle demangler](docs/protomangle.md) for GoldenEye voice chat, opened when a selected title uses it. NASCAR's race relay also receives guest traffic on UDP 3658. |
+| TCP and UDP 3658 | Shared [ProtoMangle demangler](docs/protomangle.md) for GoldenEye voice chat. It opens at startup whenever NASCAR or GoldenEye is selected, and startup fails if another process holds either socket. NASCAR's race relay also receives guest traffic on UDP 3658. |
 | UDP 3659, 9999 | NASCAR peer relay |
 | TCP 18070 | TSFP FESL |
 | TCP and UDP 18071 | TSFP Theater and endpoint discovery |

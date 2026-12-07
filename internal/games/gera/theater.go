@@ -106,9 +106,9 @@ type gamePlayer struct {
 	attrs   map[string]string
 
 	approvedAt time.Time
-	relayMode  string   // "", "fallback" or "relay"
-	relayed    bool     // the host was given this player's relay address
-	voice      []func() // demangler pairs, released when the player leaves
+	relayMode  string                 // "", "fallback" or "relay"
+	relayed    bool                   // the host was given this player's relay address
+	voice      map[*gamePlayer]func() // demangler pairs by other member; see voice.go
 	// opening delivers the fallback room (or nil) once the joiner is in it.
 	opening chan *relay.Room
 }

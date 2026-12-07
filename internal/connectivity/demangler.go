@@ -22,7 +22,7 @@ import (
 
 const DemanglerPort uint16 = 3658
 
-const maxDemanglerSessions = 1024
+const maxDemanglerSessions = 4096
 
 // Demangler answers ProtoMangle v1 probes for a pair admitted by a game session.
 // Advertised peers come from observed UDP endpoints.
@@ -80,6 +80,8 @@ func (d *Demangler) Admit(id string, host, guest netip.Addr, expires time.Time) 
 	}
 	if total < maxDemanglerSessions {
 		d.sessions[id] = append(d.sessions[id], s)
+	} else {
+		d.log.Warn("demangler session limit reached; pair not admitted", "limit", maxDemanglerSessions)
 	}
 	return func() {
 		d.mu.Lock()

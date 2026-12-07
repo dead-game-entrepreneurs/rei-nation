@@ -353,5 +353,13 @@ Addresses refer to `GE2/GE2RDVD.ELF` (load address `0x106600`).
 - Synthetic: when the host approves a join, Theater admits a demangler pair
   between the new player and each other member, including the host before its
   own seat is approved. A player's pairs end when it leaves, and all of them end
-  when the game closes. Open: whether voice connects host to guest only or
-  between every pair; Rei Nation admits every pair.
+  when the game closes. Games larger than the retail eight players get no new
+  pairs. Open: whether voice connects host to guest only or between every
+  pair; Rei Nation admits every pair.
+- Relay assessment: voice has no relay or forced route. The GoldenEye match
+  relay does not carry the voice port, and the demangler only introduces
+  endpoints. Static: when the lookup fails, `0x1fde70` connects voice to the
+  player's normal address instead, so voice between two strict NATs is
+  expected to stay silent while the match plays on. Voice over the Internet is
+  untested. Pending: a two-console test on different networks, once direct and
+  once with unsolicited UDP 6000 blocked on one side.
