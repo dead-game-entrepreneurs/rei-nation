@@ -70,7 +70,7 @@ listeners and timers.
 
 Titles depend on shared services through small consumer-side interfaces:
 GoldenEye's voice chat needs only `Admit`, NASCAR's race code needs `Admit`,
-`HandleOther` and `Conn`. A shared service never checks a title's key; a title
+`HandleOther` and `Conn`, and Bustin' Out's visits need `Admit` and `AdmitVia`. A shared service never checks a title's key; a title
 that needs different behavior gets an option, not a branch.
 
 ## Shared services

@@ -15,6 +15,9 @@ page keeps them clear of the operator's other services.
 | 5000 | TCP | `nascar04` | EA Messenger (address and port sent in News document 0) |
 | 3659, 9999 | UDP | `nascar04` | Race relay, host and peer sides |
 | 3658 | TCP and UDP | shared | [Demangler](services/demangler.md): ProtoMangle lookups (TCP) and probes (UDP); NASCAR's race relay also takes the guest side's UDP here |
+| 11100 | TCP | `tsbo` | Aries directory and lobby (`@dir` names the same port) |
+| 10901 | UDP | `tsbo` | Relay for visits that fall back to ProtoMangle |
+| 6000 | UDP | `tsbo` | Relayed headset voice (the game sends voice to the peer IP it linked with) |
 | 18040 | TCP | `gera` | FESL over SSL 2.0 |
 | 18041 | TCP and UDP | `gera` | Theater and its UDP endpoint discovery |
 | 18042 | TCP | `gera` | EA Messenger |
@@ -47,12 +50,13 @@ give each its own address.
 
 | Traffic | Where | How to recognize it |
 | --- | --- | --- |
-| Aries | TCP 10600, 5000, Theater and Messenger ports | every frame starts with a 12-byte header: a 4-byte ASCII command tag, a 4-byte code (status text in replies, a sequence number in FESL), and a 32-bit big-endian length including the header; the body is `KEY=value` text |
+| Aries | TCP 10600, 11100, 5000, Theater and Messenger ports | every frame starts with a 12-byte header: a 4-byte ASCII command tag, a 4-byte code (status text in replies, a sequence number in FESL), and a 32-bit big-endian length including the header; the body is `KEY=value` text |
 | FESL | TCP 18040, 18070 | an SSL 2.0 handshake (a 2-byte record header with the top bit set, then `CLIENT-HELLO`), then Aries frames whose tag is the FESL service (`fsys`, `acct`, `rank`, ...) and whose body carries `TXN=` |
 | Theater discovery | UDP 18041, 18071 | one Aries frame per datagram, tag `ECHO` |
 | ProtoMangle | TCP 3658 | HTTP `GET /getPeerAddress` with a `sessionID` cookie, or `POST /connectionStatus` |
 | ProtoMangle probes | UDP 3658 | text starting `sourceIP=` or `tag=` |
 | Race traffic | UDP 3658, 3659, 9999 | anything else on these ports: opaque DirtySock CommSRP datagrams between NASCAR peers |
+| Bustin' Out visits | UDP 10901, 6000 | opaque CommSRP and voice datagrams from consoles' local ports 3658 and 6000, forwarded unchanged |
 | Relay control | TCP 18043, 18073 | TLS |
 | Relayed game traffic | UDP 20000-20255 and GoldenEye relay nodes | opaque peer datagrams, forwarded unchanged |
 

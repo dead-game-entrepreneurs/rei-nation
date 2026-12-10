@@ -16,6 +16,7 @@ import (
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/app"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/gera"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/nascar04"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/tsbo"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/tsfp"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
@@ -102,5 +103,6 @@ func definitions(conf app.Config) []title.Definition {
 		tsfp.Definition(conf.TSFP.CertFile, conf.TSFP.KeyFile, conf.TSFP.RelayIP, tsfp.RemoteRelayConfig{
 			TokensFile: conf.TSFP.RelayTokens, CertFile: conf.TSFP.RelayCertFile, KeyFile: conf.TSFP.RelayKeyFile,
 		}),
+		tsbo.Definition(),
 	}
 }

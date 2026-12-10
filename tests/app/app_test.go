@@ -11,6 +11,7 @@ import (
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/gera"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/nascar04"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/tsbo"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/service/demangler"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 )
@@ -35,14 +36,14 @@ func TestSelect(t *testing.T) {
 
 func TestSelectSharesDemanglerPort(t *testing.T) {
 	address := netip.MustParseAddr("127.0.0.1")
-	conf := app.Config{Games: "nascar04,gera,peer", Bind: address, PublicIP: address, HealthPort: 8086}
+	conf := app.Config{Games: "nascar04,gera,tsbo,peer", Bind: address, PublicIP: address, HealthPort: 8086}
 	// A second ProtoMangle title must not collide with NASCAR on port 3658.
 	peer := title.Definition{Info: game.Info{Key: "peer", TCPPort: 20000}, Services: title.Services{Demangler: true},
 		New: func(title.Env) title.Runtime { return nil }}
-	registry := []title.Definition{nascar04.Definition(), gera.Definition(false), peer}
+	registry := []title.Definition{nascar04.Definition(), gera.Definition(false), tsbo.Definition(), peer}
 	got, err := conf.Select(registry)
 	require.NoError(t, err)
-	require.Len(t, got, 3)
+	require.Len(t, got, 4)
 	for name, change := range map[string]func(*title.Definition){
 		"second UDP claim": func(d *title.Definition) { d.Services.DemanglerOther = true },
 		"own TCP 3658":     func(d *title.Definition) { d.Info.AuxTCP = []uint16{demangler.Port} },

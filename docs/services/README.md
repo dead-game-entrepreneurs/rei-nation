@@ -22,6 +22,7 @@ loops that services and titles share.
 | `nascar04` | `DemanglerOther`: race pairs, and guest race traffic on UDP 3658 | yes | accounts, personas, friends, blocks |
 | `gera` | `Demangler`: voice chat pairs | yes | accounts, personas, account profiles, friends, blocks |
 | `tsfp` | no | yes | accounts, personas, friends, blocks |
+| `tsbo` | `Demangler`: visit fallback pairs, with `AdmitVia` when relayed | no Messenger | accounts, personas |
 
 ## What stays in the titles
 

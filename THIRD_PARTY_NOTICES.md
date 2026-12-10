@@ -20,6 +20,11 @@ The README credits [Breakin-In](https://github.com/riperiperi/Breakin-In)
 (Apache-2.0), [mohh-master-server](https://github.com/a-blondel/mohh-master-server),
 mrsavage0789's NASCAR Thunder 2004 research and
 [Quetzal](https://github.com/dead-game-entrepreneurs/quetzal) as references.
+The Sims Bustin' Out adapter (`internal/games/tsbo`) is a new Go
+implementation that follows Breakin-In's wire field choices, default values
+and neighbourhood room list; no Breakin-In source is copied. Breakin-In is
+licensed under the Apache License 2.0, which is compatible with GPLv3; its
+text is in the [upstream repository](https://github.com/riperiperi/Breakin-In/blob/master/LICENSE).
 Only the code above is recorded as adapted; add a section here, with the
 original notice, whenever code from another project is copied or ported. The
 GoldenEye relay protocol (`internal/games/gera/relay`) was ported from the

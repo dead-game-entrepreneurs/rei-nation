@@ -1,0 +1,7 @@
+# Example for revive-dns. Replace the documentation address with your server.
+# Preserve your existing DNAS routing. demangler.ea.com is shared with other titles.
+- service: rei-nation-tsbo
+  names:
+    - ps2sims04.ea.com
+    - demangler.ea.com
+  answer: "192.0.2.10"
