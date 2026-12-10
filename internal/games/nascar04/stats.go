@@ -22,6 +22,11 @@ type raceSession struct {
 	expires      time.Time
 	release      []func()
 	releaseTimer *time.Timer
+	// seq, accounts, started and reported feed the stats document (public.go).
+	seq      int
+	accounts [2]int64
+	started  time.Time
+	reported bool
 }
 
 const raceReportRelayGrace = 90 * time.Second
@@ -53,8 +58,10 @@ func (l *lobby) startRace(a, b *player, now time.Time) *raceSession {
 	}
 	var id [16]byte
 	rand.Read(id[:])
+	l.nextRace++
 	race := &raceSession{id: hex.EncodeToString(id[:]), names: [2]string{a.persona, b.persona},
-		when: when, expires: now.Add(2 * time.Hour)}
+		when: when, expires: now.Add(2 * time.Hour), seq: l.nextRace,
+		accounts: [2]int64{a.account.ID, b.account.ID}, started: now}
 	for _, p := range [2]*player{a, b} {
 		l.races[p.personaID] = append(l.races[p.personaID], race)
 		p.race = race
@@ -149,6 +156,7 @@ func (l *lobby) raceCommand(ctx context.Context, p *player, tag string, f map[st
 		}
 		if recorded {
 			l.mu.Lock()
+			race.reported = true
 			l.releaseRaceAfterReport(race)
 			l.mu.Unlock()
 			l.opts.Log.Info("NASCAR result recorded", "race_id", race.id, "ranked", report.Ranked)

@@ -106,12 +106,21 @@ func FromEnv(getenv func(string) string) (Config, error) {
 }
 
 // DatabaseURL is REI_NATION_DATABASE_URL, or a loopback URL built from
-// POSTGRES_PASSWORD and REI_NATION_PG_PORT.
+// POSTGRES_PASSWORD and REI_NATION_PG_PORT. POSTGRES_PASSWORD also fills an
+// external URL that names no password, so the secret stays out of the URL.
 func DatabaseURL(getenv func(string) string) (string, error) {
-	if dsn := getenv("REI_NATION_DATABASE_URL"); dsn != "" {
-		return dsn, nil
-	}
 	password := getenv("POSTGRES_PASSWORD")
+	if dsn := getenv("REI_NATION_DATABASE_URL"); dsn != "" {
+		u, err := url.Parse(dsn)
+		if err != nil || u.User == nil || password == "" || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+			return dsn, nil
+		}
+		if _, set := u.User.Password(); set {
+			return dsn, nil
+		}
+		u.User = url.UserPassword(u.User.Username(), password)
+		return u.String(), nil
+	}
 	if password == "" {
 		return "", errors.New("set REI_NATION_DATABASE_URL or POSTGRES_PASSWORD")
 	}

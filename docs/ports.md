@@ -27,8 +27,8 @@ page keeps them clear of the operator's other services.
 | 18072 | TCP | `tsfp` | EA Messenger |
 | 18073 | TCP | `tsfp` | Remote relay control (TLS), only with `REI_NATION_TSFP_RELAY_TOKENS`; restrict to the relay's address |
 | 20000-20255 | UDP | `tsfp` | Peer relay pool, on `REI_NATION_TSFP_RELAY_IP` (a separate address, or the remote relay host) |
-| 8086 | TCP, loopback only | — | `/healthz` (`REI_NATION_HEALTH_PORT`) |
-| 55434 | TCP, loopback only | — | PostgreSQL (Compose, `REI_NATION_PG_PORT`) |
+| 8086 | TCP, loopback only | — | `/healthz` and `/api/v1/stats` (`REI_NATION_HEALTH_PORT`) |
+| 55434 | TCP, loopback only | — | Bundled PostgreSQL (Compose profile `postgres`, `REI_NATION_PG_PORT`); unused with an external database |
 
 The demangler binds 3658 once for every selected title that uses it; no title
 may bind 3658 itself ([title services](architecture.md#titles)). A new title

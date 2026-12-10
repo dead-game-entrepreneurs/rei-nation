@@ -373,3 +373,21 @@ Addresses refer to `GE2/GE2RDVD.ELF` (load address `0x106600`).
   expected to stay silent while the match plays on. Voice over the Internet is
   untested. Pending: a two-console test on different networks, once direct and
   once with unsolicited UDP 6000 blocked on one side.
+
+## Stats
+
+What the public stats document ([stats](../../services/stats.md)) reports for
+GoldenEye: Rogue Agent:
+
+| Field | Value | Evidence |
+| --- | --- | --- |
+| `players_online` | Distinct accounts with a live FESL session key or a signed-in Theater connection | Server state. |
+| `players_in_lobbies` | Of those, each hosted game's host and the guests the host has entered (`PENT`) | Server state; tested in game: `PENT` follows a guest's arrival. |
+| Lobbies | `game-<GID>`, `waiting`, the host plus entered guests, the `MAX-PLAYERS` the host sent with `CGAM` (8 when absent) | Server state. |
+| `attributes` | `joinable`: `false` once the host sets `JOIN=C` with `UGAM` | Server state: Theater refuses joins to a `C` game. |
+
+Open: the game's `B-` attributes (sent with `CGAM` and `UGAM`) have not been
+mapped to its modes and maps, so `game_type` and `map` are `null` and the raw
+attributes are left out (they could carry names). Whether a game has started
+its match is not distinguished either, so every hosted game is `waiting` with
+`started_at` `null`. A live match log of the `B-` keys would settle both.

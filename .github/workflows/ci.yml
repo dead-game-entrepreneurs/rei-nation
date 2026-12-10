@@ -67,3 +67,7 @@ jobs:
           cache: true
       - name: Start the actual Compose stack and run the integration tests
         run: scripts/test-integration.sh
+      # The same stack with COMPOSE_PROFILES empty against a separate PostgreSQL,
+      # set up like the shared server, plus the external dump and restore.
+      - name: Start the stack against an external PostgreSQL
+        run: scripts/test-external-postgres.sh

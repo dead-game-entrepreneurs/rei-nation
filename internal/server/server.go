@@ -18,6 +18,7 @@ import (
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/service"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/service/demangler"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/service/presence"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/service/stats"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 )
@@ -123,10 +124,16 @@ func Run(ctx context.Context, o Options, selected []title.Definition, store Stor
 	}
 
 	ports := make(map[string]int, len(selected))
-	for _, d := range selected {
-		ports[d.Info.Key] = int(d.Info.TCPPort)
+	public := make([]stats.Title, 0, len(titles))
+	handlers := make([]title.Runtime, len(titles))
+	for i, t := range titles {
+		ports[t.def.Info.Key] = int(t.def.Info.TCPPort)
+		handlers[i] = t.def.New(t.env)
+		reporter, _ := handlers[i].(stats.Reporter)
+		public = append(public, stats.Title{Slug: t.def.Info.Key, Name: t.def.Info.Name,
+			Platform: t.def.Info.Platform, Reporter: reporter})
 	}
-	web := healthServer(store, ports)
+	web := healthServer(store, ports, public, log)
 	runners = append(runners, func(context.Context) error {
 		err := web.Serve(health)
 		if errors.Is(err, http.ErrServerClosed) {
@@ -137,8 +144,8 @@ func Run(ctx context.Context, o Options, selected []title.Definition, store Stor
 	if mangle != nil {
 		log.Info("demangler listeners ready", "port", demangler.Port, "public_ip", o.PublicIP)
 	}
-	for _, t := range titles {
-		handler := t.def.New(t.env)
+	for i, t := range titles {
+		handler := handlers[i]
 		runners = append(runners, func(ctx context.Context) error {
 			if t.def.Serve != nil {
 				return t.def.Serve(ctx, t.ln, handler)
@@ -173,9 +180,10 @@ func Run(ctx context.Context, o Options, selected []title.Definition, store Stor
 }
 
 // healthServer answers /healthz with the selected titles once the database
-// responds.
-func healthServer(store Store, ports map[string]int) *http.Server {
+// responds, and /api/v1/stats with the public stats document (docs/stats-api.md).
+func healthServer(store Store, ports map[string]int, public []stats.Title, log *slog.Logger) *http.Server {
 	mux := http.NewServeMux()
+	mux.Handle("GET /api/v1/stats", stats.Handler(public, log))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		check, cancel := context.WithTimeout(r.Context(), time.Second)
 		defer cancel()

@@ -49,7 +49,7 @@ func Definition(relayControl bool) title.Definition {
 	if relayControl {
 		aux = append(aux, relayControlPort)
 	}
-	return title.Definition{Info: game.Info{Key: gameKey, TCPPort: feslPort, AuxTCP: aux, UDP: []uint16{theaterPort}},
+	return title.Definition{Info: game.Info{Key: gameKey, Name: "GoldenEye: Rogue Agent", Platform: "PS2", TCPPort: feslPort, AuxTCP: aux, UDP: []uint16{theaterPort}},
 		Services: title.Services{Demangler: true},
 		New: func(opts title.Env) title.Runtime {
 			s := &server{opts: opts, sessions: make(map[*aries.Client]*account), keys: make(map[string]keyEntry),

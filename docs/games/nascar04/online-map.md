@@ -62,3 +62,27 @@ Relay assessment: the stock client cannot switch routes after a direct failure, 
 The finish path at `0x2991d8` calls the report writer at `0x298488`. The report includes a UTC match timestamp derived from the lobby handoff. The server checks the authenticated reporter and both admitted drivers, then deduplicates the result before updating standings. A saved result may describe a disqualification or disconnect. The other driver can still be finishing, so the relay remains available briefly after the first recorded report.
 
 Rei Nation awards 10 points per head-to-head win. The original ranking formula has not been recovered. The server records starts, wins, losses, laps, track popularity, and the available disconnect and disqualification counters from accepted reports.
+
+## Stats
+
+What the public stats document ([stats](../../services/stats.md)) reports for
+NASCAR 04, and the evidence for each value:
+
+| Field | Value | Evidence |
+| --- | --- | --- |
+| `players_online` | Distinct accounts with a lobby persona, an authenticated Messenger socket, or a seat in a race in progress | Observed: the game closes its lobby socket while racing and keeps Messenger. |
+| `players_in_lobbies` | Of those, accounts in a room or in a race in progress | Server state. |
+| Rooms | `room-<id>`, `waiting`, members, the room's limit (50 for the four regional rooms, or the creator's `MAX`) | Server state; the room browser lists every room, empty ones included. |
+| Room `attributes` | `player_created`: `true` for a room a player created with `room` | Server state. Room names are left out: players choose them. |
+| Races | `race-<n>`, `playing`, 2 of 2, `game_type` `Head-to-head`, `started_at` at the `+ses` handoff | Observed: `+ses` pairs two drivers (`P1`, `P2`; `P3` and `P4` stay empty), tested in game. |
+
+A race counts as in progress from `+ses` until the first result for it is
+recorded, until either driver signs in to the lobby on a later socket (the
+reconnect to report, or a newer race), or until its two-hour admission
+expires. Open: a race whose consoles switch off without reporting or
+returning stays listed until it expires.
+
+Track, laps and the other race settings reach the server only in the result
+report after the race (`SET_TRACK`, `SET_RACELEN`, ...), and the race offer
+text in private `mesg` frames has not been decoded, so `map` is `null` and the
+race has no settings attributes.

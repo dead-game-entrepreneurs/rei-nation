@@ -42,7 +42,7 @@ func Definition(certFile, keyFile, relayAddress string, remote ...RemoteRelayCon
 		auxTCP = append(auxTCP, relayControlPort)
 	}
 	return title.Definition{
-		Info: game.Info{Key: gameKey, TCPPort: feslPort, AuxTCP: auxTCP, UDP: []uint16{theaterPort}},
+		Info: game.Info{Key: gameKey, Name: "TimeSplitters: Future Perfect", Platform: "PS2", TCPPort: feslPort, AuxTCP: auxTCP, UDP: []uint16{theaterPort}},
 		Validate: func(publicIP netip.Addr) error {
 			var err error
 			transport, err = ssl2.Load(certFile, keyFile)

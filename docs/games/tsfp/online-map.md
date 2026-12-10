@@ -127,3 +127,20 @@ The DNAS-to-FESL startup and an existing-account login have been verified on a
 stock PS2. The port still needs a completed two-console match, a WAN relay test,
 and retail-client map upload and download. Match telemetry and historical
 dashboards from the optional Django stack are outside the current Go server.
+
+## Stats
+
+What the public stats document ([stats](../../services/stats.md)) reports for
+TimeSplitters: Future Perfect:
+
+| Field | Value | Evidence |
+| --- | --- | --- |
+| `players_online` | Distinct accounts signed in over FESL | Server state. |
+| `players_in_lobbies` | Hosts and active (`PENT`) guests of hosted games, counted by persona and capped at `players_online` | Server state; Theater knows personas, not accounts. |
+| Lobbies | `game-<GID>`, `waiting`, the host plus active guests (the host's own self-join is not counted twice), the slot limit from `B-FILLEDSLOTS`, `B-PUBLICSLOTS` and `B-FRIENDSLOTS` when all three are numbers, otherwise `MAX-PLAYERS` | Synthetic test of the admission rule in `theater.go`; not yet seen from a retail host. |
+| `attributes` | `joinable`: `false` once the host sets `JOIN=C` | Server state: Theater refuses joins to a `C` game. |
+
+Open: which `B-` attribute names the mode and map is unknown (the stock-PS2
+test has not hosted a match yet), so `game_type` and `map` are `null` and the
+other `B-` attributes are left out. Started matches are not distinguished, so
+every hosted game is `waiting` with `started_at` `null`.

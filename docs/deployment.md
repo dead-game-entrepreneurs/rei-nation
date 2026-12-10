@@ -1,27 +1,40 @@
 # Deployment
 
-Rei Nation runs as two Compose services on a Linux host: PostgreSQL and the
-server, which uses host networking so it sees players' real addresses. Every
-setting is an environment variable read from `.env`; [`.env.example`](../.env.example)
-lists them with their defaults, and Compose passes each one explicitly.
+Rei Nation runs as two Compose services on a Linux host: a bundled PostgreSQL
+and the server, which uses host networking so it sees players' real addresses.
+The server can use an external PostgreSQL instead
+([below](#using-an-external-postgresql)). Every setting is an environment
+variable read from `.env`; [`.env.example`](../.env.example) lists them with
+their defaults, and Compose passes each one explicitly.
 
 ## Configuration
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `REI_NATION_PUBLIC_IP` | required | IPv4 address players reach; advertised to every client |
-| `POSTGRES_PASSWORD` | required | Database password; choose a unique one |
+| `POSTGRES_PASSWORD` | required | Database password; choose a unique one. With an external database, that role's password |
+| `COMPOSE_PROFILES` | `postgres` (`.env.example`) | `postgres` runs the bundled database; empty uses `REI_NATION_DATABASE_URL` |
+| `REI_NATION_DATABASE_URL` | empty | External database URL, without its password; empty uses the bundled database |
 | `REI_NATION_GAMES` | `nascar04,gera,tsfp,tsbo` (all) | Comma-separated title keys to run (`nascar04`, `gera`, `tsfp`, `tsbo`) |
 | `REI_NATION_BIND` | `0.0.0.0` (Compose) | IPv4 address the listeners bind to |
-| `REI_NATION_HEALTH_PORT` | `8086` | Loopback `/healthz` port |
-| `REI_NATION_PG_PORT` | `55434` | Loopback PostgreSQL port |
+| `REI_NATION_HEALTH_PORT` | `8086` | Loopback `/healthz` and [`/api/v1/stats`](services/stats.md) port |
+| `REI_NATION_PG_PORT` | `55434` | Loopback port of the bundled PostgreSQL |
 | `REI_NATION_RELAY` | `auto` | Peer relay choice: `auto`, `always` or `off` (below) |
 | `REI_NATION_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` ([logging](logging.md)) |
 | `REI_NATION_LOG_MAX_SIZE`, `REI_NATION_LOG_MAX_FILES` | `10m`, `3` | Docker log rotation; give debug logging more room |
 | `REI_NATION_SMTP_*` | unset | Account recovery mail (below) |
 
-PostgreSQL and `/healthz` listen on loopback only. `docker compose down` stops
-both services and keeps the database volume. [Ports](ports.md) lists every
+PostgreSQL, `/healthz` and `/api/v1/stats` listen on loopback only. The stats
+document ([contract](stats-api.md)) is meant for a public website but carries
+only counts and game settings; serve it through the website's own backend, not
+a public proxy location. `docker compose down` stops both services and keeps
+the database volume.
+
+An `.env` written before the bundled database became a Compose profile has no
+`COMPOSE_PROFILES` line, and Compose then leaves the database out. The deploy
+and backup scripts treat a missing line as `postgres`; add
+`COMPOSE_PROFILES=postgres` to such an `.env` so plain `docker compose`
+commands keep the database too. [Ports](ports.md) lists every
 listener and how to tell its traffic apart.
 
 ### TSFP certificate
@@ -41,6 +54,37 @@ STARTTLS. Set `REI_NATION_SMTP_USER` and `REI_NATION_SMTP_PASSWORD` if it
 requires authentication. A recovery password expires after 30 minutes or
 becomes the account password on first use; players can then choose another
 with **Edit Account**.
+
+## Using an external PostgreSQL
+
+The server can share one PostgreSQL server with other services, each with its
+own database and role. Rei Nation's database and role are both `eanation`, and
+its tables live in the `eanation` schema, created by the first migration. The
+role needs to own the database (or hold `CREATE` on it); it needs no superuser
+rights.
+
+1. Create the role and database on the server, for example with
+   `CREATE ROLE eanation LOGIN PASSWORD '...'`, `CREATE DATABASE eanation OWNER
+   eanation` and `REVOKE CONNECT ON DATABASE eanation FROM PUBLIC`.
+2. In `.env`, set `COMPOSE_PROFILES=` (empty), set
+   `REI_NATION_DATABASE_URL=postgres://eanation@127.0.0.1:55430/eanation?sslmode=disable`
+   (with your server's address and port), and set `POSTGRES_PASSWORD` to the
+   role's password. Keep the password out of the URL: the server adds
+   `POSTGRES_PASSWORD` to a URL that names no password, and the dump client
+   passes it as `PGPASSWORD`.
+3. `docker compose up -d --wait` starts only the server, which migrates the
+   new database at startup.
+
+To move an existing installation, stop the server, take a dump with the
+bundled database ([backup and restore](#backup-and-restore)), switch `.env` as
+above, restore the dump with the external restore below, and start the server.
+The bundled volume stays until you remove it.
+
+The `pg-client` Compose service is a throwaway `postgres:18` client on the host
+network with the server's URL and password; the scripts below run `pg_dump`,
+`pg_restore` and `psql` through it, so nothing is installed on the host.
+`scripts/test-external-postgres.sh` starts the stack this way against a
+separate PostgreSQL container and checks the dump and restore.
 
 ## Relays
 
@@ -107,13 +151,18 @@ starting the older release.
 ```sh
 docker compose stop rei-nation
 docker compose exec -T postgres pg_dump -U eanation -Fc eanation > rei-nation-backup.dump
+# With an external database:
+docker compose run --rm --no-deps -T pg-client 'exec pg_dump -d "$REI_NATION_DATABASE_URL" -Fc' > rei-nation-backup.dump
 ```
 
 Keep backups out of the checkout with mode 0700/0600, and copy them off-host.
 
 ### Production backups
 
-The RackNerd deployment backs up PostgreSQL the same way Tubisoft does:
+The RackNerd deployment backs up PostgreSQL the same way Tubisoft does. Both
+scripts dump the bundled database when the deployed `compose.yaml` lists the
+`postgres` service, and otherwise dump `REI_NATION_DATABASE_URL` through
+`pg-client`:
 
 - **Before every deployment**, [`deploy/racknerd-deploy.sh`](../deploy/racknerd-deploy.sh)
   (installed as `/usr/local/sbin/rei-nation-deploy`) stops the server, so no
@@ -140,6 +189,7 @@ cd ~/rei-nation && bash -euo pipefail -s "$dump" <<'RESTORE'
 # A child shell: the lock and any failure end with it.
 dump=$1
 exec 9>deploy.lock && flock 9    # no deployment can start meanwhile
+grep -q '^COMPOSE_PROFILES=' .env || export COMPOSE_PROFILES=postgres   # an .env from before the profile
 compose() { docker compose --env-file .env "$@"; }
 compose exec -T postgres pg_restore --list < "$dump" > /dev/null   # check before dropping
 compose stop rei-nation < /dev/null
@@ -150,6 +200,26 @@ compose exec -T postgres pg_restore -U eanation -d eanation --no-owner \
   --exit-on-error --single-transaction < "$dump"
 REI_NATION_IMAGE=rei-nation:rollback compose up -d --no-build --wait --wait-timeout 90 rei-nation
 rm -f recovery-required          # allow deployments again, only once healthy
+RESTORE
+```
+
+With an external database, the role cannot drop and create its database, so
+the restore drops everything the role owns and loads the dump in one
+transaction instead:
+
+```sh
+dump=backups/pre-deploy-<UTC time>-<revision>/eanation.dump  # from the deploy's output
+cd ~/rei-nation && bash -euo pipefail -s "$dump" <<'RESTORE'
+dump=$1
+exec 9>deploy.lock && flock 9
+compose() { docker compose --env-file .env "$@"; }
+pg() { compose run --rm --no-deps -T pg-client "$1"; }
+pg 'exec pg_restore --list' < "$dump" > /dev/null   # check before dropping
+compose stop rei-nation < /dev/null
+pg '{ echo "DROP OWNED BY CURRENT_USER;"; pg_restore --no-owner --no-privileges -f -; } |
+  exec psql -q -1 -v ON_ERROR_STOP=1 -d "$REI_NATION_DATABASE_URL" -o /dev/null' < "$dump"
+REI_NATION_IMAGE=rei-nation:rollback compose up -d --no-build --wait --wait-timeout 90 rei-nation
+rm -f recovery-required
 RESTORE
 ```
 
@@ -173,6 +243,9 @@ python3 scripts/migrate-tsfp-sqlite.py /path/to/accounts.sqlite3 > "$import_sql"
 docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U eanation -d eanation < "$import_sql"
 docker compose start rei-nation
 ```
+
+With an external database, load it through the client instead:
+`docker compose run --rm --no-deps -T pg-client 'exec psql -v ON_ERROR_STOP=1 -d "$REI_NATION_DATABASE_URL"' < "$import_sql"`.
 
 The importer is transactional and refuses to load into a database that already
 holds accounts. When legacy accounts share one recovery email, the first keeps

@@ -33,7 +33,7 @@ const (
 
 func Definition() title.Definition {
 	return title.Definition{
-		Info:     game.Info{Key: gameKey, TCPPort: lobbyPort, UDP: []uint16{relayPort, voicePort}},
+		Info:     game.Info{Key: gameKey, Name: "The Sims Bustin' Out", Platform: "PS2", TCPPort: lobbyPort, UDP: []uint16{relayPort, voicePort}},
 		Services: title.Services{Demangler: true},
 		New: func(env title.Env) title.Runtime {
 			l := &lobby{env: env, players: make(map[*aries.Client]*player), online: make(map[string]*player),
@@ -65,10 +65,11 @@ type lobby struct {
 	online  map[string]*player // by lowercased persona
 	rooms   []*room
 	// sessions holds each persona's latest handoff, which outlives its lobby socket.
-	sessions  map[string]*peerSession
-	demangler sessionDemangler
-	relay     *relay
-	accounts  storage.AccountManagementStore
+	sessions    map[string]*peerSession
+	nextSession int
+	demangler   sessionDemangler
+	relay       *relay
+	accounts    storage.AccountManagementStore
 	// identityMu serializes persona selection and deletion.
 	identityMu sync.Mutex
 }

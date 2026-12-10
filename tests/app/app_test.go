@@ -88,6 +88,17 @@ func TestDatabaseURL(t *testing.T) {
 	dsn, err = app.DatabaseURL(func(k string) string { return env[k] })
 	require.NoError(t, err)
 	require.Equal(t, "postgres://db.invalid/eanation", dsn)
+
+	// An external URL that names its role but no password takes POSTGRES_PASSWORD.
+	env["POSTGRES_PASSWORD"] = "syn/th:etic@"
+	env["REI_NATION_DATABASE_URL"] = "postgres://eanation@127.0.0.1:55430/eanation?sslmode=disable"
+	dsn, err = app.DatabaseURL(func(k string) string { return env[k] })
+	require.NoError(t, err)
+	require.Equal(t, "postgres://eanation:syn%2Fth%3Aetic%40@127.0.0.1:55430/eanation?sslmode=disable", dsn)
+	env["REI_NATION_DATABASE_URL"] = "postgres://eanation:inline@127.0.0.1:55430/eanation"
+	dsn, err = app.DatabaseURL(func(k string) string { return env[k] })
+	require.NoError(t, err)
+	require.Equal(t, "postgres://eanation:inline@127.0.0.1:55430/eanation", dsn)
 }
 
 func TestLogLevel(t *testing.T) {

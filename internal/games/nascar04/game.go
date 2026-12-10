@@ -26,7 +26,7 @@ import (
 
 func Definition() title.Definition {
 	// Race packets to the guest arrive on the demangler's UDP port; see relay.go.
-	return title.Definition{Info: game.Info{Key: gameKey, TCPPort: 10600, AuxTCP: []uint16{buddyPort},
+	return title.Definition{Info: game.Info{Key: gameKey, Name: "NASCAR Thunder 2004", Platform: "PS2", TCPPort: 10600, AuxTCP: []uint16{buddyPort},
 		UDP: []uint16{hostPort, peerPort}}, Services: title.Services{DemanglerOther: true}, New: func(opts title.Env) title.Runtime {
 		rooms := initialRooms()
 		l := &lobby{
@@ -108,6 +108,7 @@ type lobby struct {
 	rooms      map[int]*room
 	nextRoom   int
 	races      map[int64][]*raceSession // Recent matches by stable persona ID.
+	nextRace   int
 	buddy      *messenger
 	demangler  raceDemangler
 	relay      *raceRelay
