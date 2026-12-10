@@ -154,11 +154,18 @@ SELECT target FROM eanation.ignored WHERE owner = '<persona>' ORDER BY target OF
 DELETE FROM eanation.ignored WHERE owner = '<persona>' AND target = '<blocked persona>';
 ```
 
-A new block is refused once the owner has 100 across all titles. Rosters show
-up to 100 friends the same way; a player merged past that keeps every
-friendship and pair checks (watching a friend, answering a request) use the
-exact row, but rosters and presence pushes cover the first 100 by name. `SELECT a, b FROM eanation.buddies WHERE
-'<persona>' IN (a, b)` lists them all.
+A new block is refused once the owner has 100 across all titles.
+
+Rosters show up to 100 friends the same way. A player merged past that keeps
+every friendship: pair checks (watching a friend, answering a request) and
+presence pushes use every accepted row, and only the client's roster lists the
+first 100 by name. A friend who doesn't fit can be removed in a client that
+takes a typed name, or by an operator:
+
+```sql
+SELECT a, b, accepted FROM eanation.buddies WHERE '<persona>' IN (a, b) ORDER BY a, b;
+DELETE FROM eanation.buddies WHERE (a, b) IN (('<persona>', '<friend>'), ('<friend>', '<persona>'));
+```
 
 Rooms, sessions, session keys, presence and relay leases are transient and
 reset on restart.

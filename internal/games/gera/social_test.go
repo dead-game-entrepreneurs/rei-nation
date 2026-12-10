@@ -99,6 +99,17 @@ func (s *memSocial) Friends(ctx context.Context, name string) ([]storage.Friend,
 	return out, nil
 }
 
+func (s *memSocial) AcceptedFriends(ctx context.Context, name string) ([]storage.Persona, error) {
+	friends, _ := s.Friends(ctx, name)
+	var out []storage.Persona
+	for _, f := range friends {
+		if f.State == storage.FriendAccepted {
+			out = append(out, storage.Persona{ID: f.ID, Name: f.Name})
+		}
+	}
+	return out, nil
+}
+
 func (s *memSocial) FriendState(ctx context.Context, self, other string) (storage.FriendState, error) {
 	friends, _ := s.Friends(ctx, self)
 	for _, f := range friends {

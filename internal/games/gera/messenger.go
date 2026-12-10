@@ -51,6 +51,7 @@ var presenceKeys = []string{"SHOW", "STAT", "PROD", "ATTR", "SESS", "TITL", "TII
 type socialStore interface {
 	storage.FriendStore
 	SearchPersonas(context.Context, string, int) ([]string, error)
+	AcceptedFriends(context.Context, string) ([]storage.Persona, error)
 	ChangeBuddy(context.Context, string, string, string) (bool, error)
 	QueueMail(context.Context, string, storage.Mail) (storage.Mail, bool, error)
 	Mailbox(context.Context, string, string) ([]storage.Mail, error)
@@ -365,7 +366,7 @@ func (h *messenger) remotePresence(ctx context.Context, name string) {
 // pushPresence sends a persona's current presence to its online accepted
 // friends, reading the presence only after the roster.
 func (h *messenger) pushPresence(ctx context.Context, name string) {
-	friends, err := h.srv.social.Friends(ctx, name)
+	friends, err := h.srv.social.AcceptedFriends(ctx, name)
 	if err != nil {
 		h.srv.opts.Log.Error("messenger roster read failed", "error", err)
 		return
@@ -374,9 +375,6 @@ func (h *messenger) pushPresence(ctx context.Context, name string) {
 	defer h.pushMu.Unlock()
 	packet := h.presencePacket(name, h.effective(name))
 	for _, f := range friends {
-		if f.State != storage.FriendAccepted {
-			continue
-		}
 		for _, o := range h.online(f.Name) {
 			if o.ready {
 				o.c.Send(packet)

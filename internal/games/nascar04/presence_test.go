@@ -101,3 +101,100 @@ func TestMessengerSharesFriendsAndPresence(t *testing.T) {
 	hub.Set("gera", friend, map[string]string{"SHOW": "CHAT", "TITL": "GERA"})
 	m.expect("PGET", map[string]string{"USER": friend, "SHOW": "DISC"})
 }
+
+// When a buddy leaves the NASCAR lobby while playing another title, NASCAR
+// shows that title's status only if the friendship still holds.
+func TestLobbyDepartureRechecksFriendshipBeforeRemotePresence(t *testing.T) {
+	dsn := os.Getenv("REI_NATION_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set REI_NATION_TEST_DATABASE_URL (scripts/test-postgres)")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	db, err := storage.Open(ctx, dsn)
+	require.NoError(t, err)
+	defer db.Close()
+	hub := presence.New()
+	lobbyLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	buddyLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	h := Definition().New(title.Env{PublicIP: netip.MustParseAddr("127.0.0.1"), Store: db, Presence: hub,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), AuxTCP: map[uint16]net.Listener{buddyPort: buddyLn}})
+	runners := append(h.Services(), func(ctx context.Context) error { return aries.Serve(ctx, lobbyLn, h) })
+	done := make(chan error, len(runners))
+	for _, run := range runners {
+		go func() { done <- run(ctx) }()
+	}
+	defer func() {
+		cancel()
+		for range runners {
+			<-done
+		}
+	}()
+	signIn := func(name string) (testClient, string) {
+		c := dial(t, lobbyLn.Addr().String())
+		c.send("acct", map[string]string{"NAME": name, "PASS": testPassword})
+		c.expect("acct", nil)
+		c.send("auth", map[string]string{"NAME": name, "PASS": testPassword})
+		c.expect("auth", map[string]string{"NAME": name})
+		c.send("cper", map[string]string{"PERS": name})
+		c.expect("cper", nil)
+		c.send("pers", map[string]string{"PERS": name})
+		return c, c.expect("pers", map[string]string{"PERS": name}).Fields()["LKEY"]
+	}
+	suffix := testPersonaSuffix()
+	driver, blocker, keeper := "D"+suffix, "B"+suffix, "K"+suffix
+	_, key := signIn(driver)
+	blockerLobby, _ := signIn(blocker)
+	keeperLobby, _ := signIn(keeper)
+	for _, friend := range []string{blocker, keeper} {
+		_, err = db.RequestFriend(ctx, friend, driver)
+		require.NoError(t, err)
+		_, err = db.AnswerFriend(ctx, driver, friend, true)
+		require.NoError(t, err)
+	}
+
+	m := dial(t, buddyLn.Addr().String())
+	m.send("AUTH", map[string]string{"LKEY": key[:48], "PROD": "TEST", "VERS": "1.0"})
+	m.expect("AUTH", map[string]string{"TITL": "TEST"})
+	m.send("RGET", map[string]string{"ID": "1", "LIST": "B"})
+	m.expect("RGET", map[string]string{"ID": "1", "SIZE": "2"})
+	m.expect("PGET", map[string]string{"USER": blocker, "SHOW": "CHAT"})
+	m.expect("PGET", map[string]string{"USER": keeper, "SHOW": "CHAT"})
+	for _, friend := range []string{blocker, keeper} {
+		hub.Set("gera", friend, map[string]string{"SHOW": "CHAT", "TITL": "GERA"})
+	}
+	_, err = db.ChangeBuddy(ctx, blocker, driver, "block")
+	require.NoError(t, err)
+	blockerLobby.c.Close()
+	keeperLobby.c.Close()
+
+	// The keeper's GoldenEye status arrives; the blocker never shows online.
+	m.c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	for {
+		f, err := aries.Read(m.c)
+		require.NoError(t, err, "waiting for the keeper's GoldenEye status")
+		if f.Tag != "PGET" {
+			continue
+		}
+		fields := f.Fields()
+		if fields["USER"] == blocker {
+			require.Equal(t, "DISC", fields["SHOW"], "a block made in another title still hides presence")
+		}
+		if fields["USER"] == keeper && fields["TITL"] == "GERA" {
+			require.Equal(t, "CHAT", fields["SHOW"])
+			break
+		}
+	}
+	m.c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	for {
+		f, err := aries.Read(m.c)
+		if err != nil {
+			break
+		}
+		if fields := f.Fields(); f.Tag == "PGET" && fields["USER"] == blocker {
+			require.Equal(t, "DISC", fields["SHOW"], "a block made in another title still hides presence")
+		}
+	}
+}

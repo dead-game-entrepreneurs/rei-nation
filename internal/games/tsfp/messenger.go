@@ -474,16 +474,20 @@ func (m *messenger) remotePresence(ctx context.Context, name string) {
 // pushPresence sends self's current presence to its online accepted friends,
 // reading the presence only after the roster.
 func (m *messenger) pushPresence(ctx context.Context, self storage.Persona) {
-	friends := m.friends(ctx, self.Name)
+	if m.store == nil {
+		return
+	}
+	friends, err := m.store.AcceptedFriends(ctx, self.Name)
+	if err != nil {
+		return
+	}
 	m.pushMu.Lock()
 	defer m.pushMu.Unlock()
 	fields, _ := m.effective(self)
 	out := presencePacket(self.Name, fields)
 	for _, b := range friends {
-		if b.State == "S" {
-			for _, c := range m.online(b.ID, false) {
-				c.Send(out)
-			}
+		for _, c := range m.online(b.ID, false) {
+			c.Send(out)
 		}
 	}
 }

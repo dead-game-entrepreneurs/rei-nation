@@ -419,7 +419,8 @@ func sendRoster(user *buddyClient, id, name string) {
 func (m *messenger) watch(user *buddyClient, other string) {
 	if len(user.watch) < 200 {
 		user.watch[other] = struct{}{}
-		m.presence(user, other)
+		m.presence(user, other, false)
+		m.followElsewhere(other)
 	}
 }
 
@@ -427,14 +428,28 @@ func (m *messenger) watch(user *buddyClient, other string) {
 // Callers hold m.mu.
 func (m *messenger) broadcast(name string) {
 	m.lobby.opts.Presence.Set(gameKey, name, m.status(name))
-	m.notifyWatchers(name)
+	m.notifyWatchers(name, false)
+	m.followElsewhere(name)
 }
 
-func (m *messenger) notifyWatchers(name string) {
+// notifyWatchers pushes name's presence; remote shows another title's status
+// and is set only right after remotePresence rechecked the friendships.
+func (m *messenger) notifyWatchers(name string, remote bool) {
 	for _, viewer := range m.online {
 		if _, subscribed := viewer.watch[name]; subscribed {
-			m.presence(viewer, name)
+			m.presence(viewer, name, remote)
 		}
+	}
+}
+
+// followElsewhere rechecks and shows name's status in another title once it
+// has none here. Callers hold m.mu; the check runs outside it.
+func (m *messenger) followElsewhere(name string) {
+	if m.status(name) != nil {
+		return
+	}
+	if _, ok := m.lobby.opts.Presence.Elsewhere(gameKey, name); ok {
+		go m.remotePresence(context.Background(), name)
 	}
 }
 
@@ -452,10 +467,10 @@ func (m *messenger) remotePresence(ctx context.Context, name string) {
 	current := make(map[string]bool)
 	if len(viewers) > 0 {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		friends, _ := m.store.Roster(ctx, name, "B")
+		friends, _ := m.store.AcceptedFriends(ctx, name)
 		cancel()
 		for _, friend := range friends {
-			current[friend] = true
+			current[friend.Name] = true
 		}
 	}
 	m.mu.Lock()
@@ -466,7 +481,7 @@ func (m *messenger) remotePresence(ctx context.Context, name string) {
 		}
 	}
 	if m.status(name) == nil {
-		m.notifyWatchers(name)
+		m.notifyWatchers(name, true)
 	}
 }
 
@@ -487,10 +502,10 @@ func (m *messenger) status(name string) map[string]string {
 	return nil
 }
 
-func (m *messenger) presence(viewer *buddyClient, name string) {
+func (m *messenger) presence(viewer *buddyClient, name string, remote bool) {
 	fields := map[string]string{"USER": name, "SHOW": "DISC", "TITL": ""}
 	status := m.status(name)
-	if _, buddy := viewer.buddies[name]; status == nil && buddy {
+	if _, buddy := viewer.buddies[name]; status == nil && remote && buddy {
 		// Without PROD the buddy menu (0x282c50) offers no Challenge to a
 		// player in another title; see docs/services/presence.md.
 		if s, ok := m.lobby.opts.Presence.Elsewhere(gameKey, name); ok {

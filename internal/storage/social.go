@@ -30,6 +30,7 @@ type MessengerStore interface {
 	FindPersona(context.Context, string) (string, bool, error)
 	SearchPersonas(context.Context, string, int) ([]string, error)
 	Roster(context.Context, string, string) ([]string, error)
+	AcceptedFriends(context.Context, string) ([]Persona, error)
 	AddBuddy(context.Context, string, string, string, string) (Mail, bool, error)
 	ChangeBuddy(context.Context, string, string, string) (bool, error)
 	CanContact(context.Context, string, string) (bool, error)
@@ -63,6 +64,18 @@ func (p *Postgres) Roster(ctx context.Context, name, list string) ([]string, err
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// AcceptedFriends lists every accepted friend of name, for presence. Unlike
+// the rosters it is not capped at 100, so friendships merged past it still count.
+func (p *Postgres) AcceptedFriends(ctx context.Context, name string) ([]Persona, error) {
+	rows, err := p.pool.Query(ctx, `SELECT o.id, o.name FROM eanation.buddies f JOIN eanation.personas o
+		ON o.name = CASE WHEN f.a=$1 THEN f.b ELSE f.a END AND o.deleted_at IS NULL
+		WHERE (f.a=$1 OR f.b=$1) AND f.accepted`, name)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Persona])
 }
 
 // AddBuddy makes self and other friends at once, as NASCAR 04 does, and
