@@ -21,7 +21,8 @@ lists them with their defaults, and Compose passes each one explicitly.
 | `REI_NATION_SMTP_*` | unset | Account recovery mail (below) |
 
 PostgreSQL and `/healthz` listen on loopback only. `docker compose down` stops
-both services and keeps the database volume.
+both services and keeps the database volume. [Ports](ports.md) lists every
+listener and how to tell its traffic apart.
 
 ### TSFP certificate
 
@@ -186,3 +187,15 @@ way. The deploy script builds the image, takes the pre-deploy dump above,
 starts the release and rolls back to the previous image if it does not become
 healthy within 90 seconds. A deploy restarts the server, which disconnects
 everyone signed in.
+
+## Publication boundary
+
+Only source, synthetic tests, deployment templates, tooling and sanitized
+research notes belong in Git. `.env` files, database dumps, keys and
+certificates (other than the published TSFP FESL pair under `configs/`),
+captures, logs, disc images and decompiler output stay private.
+`.dockerignore` admits only the Go module files, `cmd/`, `internal/`, the TSFP
+certificate and the license files to the build context. Run
+`python3 tools/publication_audit.py --git` in the clean publication checkout
+before each push, and review the staged file list and the commit's author
+identity too.

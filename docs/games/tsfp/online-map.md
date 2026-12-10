@@ -110,12 +110,13 @@ reconnect and expire after three minutes without game traffic.
 
 ## Cutover and website
 
-Use `scripts/migrate-tsfp-sqlite.py` for the original SQLite state or
-`scripts/migrate-tsfp-django.sql` when Django PostgreSQL is authoritative. The
-latter includes accounts, personas, friendships, queued messages, maps,
-ratings, and all-time persona statistics. The commands and cutover order are
-documented in [deployment](../../deployment.md#migrating-an-original-tsfp-server). Keep the original database backup until record
-counts and the stock-client login agree.
+Use `scripts/migrate-tsfp-sqlite.py` for the original SQLite state; it carries
+accounts, legacy passwords, personas, friendships, queued messages, maps and
+ratings. The retired Django database has already been migrated, and its
+one-time importer is no longer in the repository. The commands and cutover
+order are in [deployment](../../deployment.md#migrating-an-original-tsfp-server).
+Keep the original database backup until record counts and the stock-client
+login agree.
 
 For a future community site, start with public server status and read-only map
 and leaderboard views backed by a dedicated API. Account linking, publication

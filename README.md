@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/assets/rei-nation-logo.png" alt="Rei Nation" width="360"></p>
+<p align="center"><img src="docs/images/rei-nation-logo.png" alt="Rei Nation" width="360"></p>
 
 # Rei Nation
 
@@ -29,6 +29,7 @@ new server.
 - [Architecture](docs/architecture.md): layout, how games compose services, shared accounts, adding a game
 - [Service reference](docs/services/README.md): what each shared service does and which games use it
 - [Deployment](docs/deployment.md): configuration, relays, backups, upgrades and automatic deployment
+- [Ports and packet identification](docs/ports.md)
 - [Logging](docs/logging.md)
 - Per-game protocol notes and status: `docs/games/<key>/`
 
@@ -83,6 +84,9 @@ by the server. Platform services the games check first, such as the PS2's
 DNAS, are not part of this repository; use your existing setup for those.
 
 ### Ports to open
+
+For each enabled game (see [docs/ports.md](docs/ports.md) for the layout and
+how to tell each port's traffic apart):
 
 | Game | TCP | UDP |
 | --- | --- | --- |
@@ -168,6 +172,8 @@ distributed.
 
 ## License
 
-Original project code is licensed under the [GNU General Public License,
-version 3](LICENSE). It is an independent preservation project; game names
-belong to their respective owners.
+Original project code is licensed under **GPLv3** ([LICENSE](LICENSE)). The
+adapted EA Nation Server code and the Go modules and CA certificates shipped in
+the images keep their [third-party notices](THIRD_PARTY_NOTICES.md), which the
+images also carry under `/licenses`. It is an independent preservation project;
+game names belong to their respective owners.

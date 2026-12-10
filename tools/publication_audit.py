@@ -39,8 +39,8 @@ EXAMPLE_MAIL = re.compile(r"@(?:[A-Za-z0-9-]+\.)*(?:example\.(?:com|net|org)|exa
 # Published on purpose: the retail TSFP client's FESL certificate and key, which every
 # TSFP server must present (README, Running the server). Exact paths only.
 ALLOWED_ARTIFACTS = frozenset(("configs/tsfp-certs/fesl-cert.pem", "configs/tsfp-certs/fesl-key.pem"))
-# README and documentation images: docs/images or docs/assets *.jpg|*.png whose bytes are that format.
-IMAGE_DIRS = ("images", "assets")
+# README and documentation images: docs/images/*.jpg|*.png whose bytes are that format.
+IMAGE_DIRS = ("images",)
 IMAGE_SIGNATURES = {".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff", ".png": b"\x89PNG\r\n\x1a\n"}
 FORBIDDEN_SUFFIXES = (".pem", ".key", ".pfx", ".p12", ".iso", ".ovl", ".umd", ".ps2", ".pcap", ".pcapng", ".log", ".raw", ".pyc", ".bin", ".irx", ".img", ".p2s", ".elf", ".soz", ".unpacked", ".lin", ".data")
 

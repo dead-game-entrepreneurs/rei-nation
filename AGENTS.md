@@ -1,13 +1,13 @@
 # Working on Rei Nation
 
 Rei Nation revives EA Nation's Aries and FESL online services for unmodified
-PS2 clients: NASCAR Thunder 2004 (`nascar04`), GoldenEye: Rogue Agent (`gera`)
-and TimeSplitters: Future Perfect (`tsfp`). One process runs every selected
-title; each title is an adapter that composes shared services (the ProtoMangle
-demangler, Messenger presence) and shares one account per player. Read the
-[README](README.md) and [architecture](docs/architecture.md) first, then the
-[service pages](docs/services/README.md) and the title's notes under
-`docs/games/<key>/` before changing wire behavior.
+game clients (PS2 titles so far): NASCAR Thunder 2004 (`nascar04`), GoldenEye:
+Rogue Agent (`gera`) and TimeSplitters: Future Perfect (`tsfp`). One process
+runs every selected title; each title is an adapter that composes shared
+services (the ProtoMangle demangler, Messenger presence) and shares one account
+per player. Read the [README](README.md) and [architecture](docs/architecture.md)
+first, then the [service pages](docs/services/README.md), [ports](docs/ports.md)
+and the title's notes under `docs/games/<key>/` before changing wire behavior.
 
 ## Where code goes
 
@@ -25,6 +25,9 @@ demangler, Messenger presence) and shares one account per player. Read the
 | `internal/protocol/{aries,fesl,ssl2}` | Aries framing and transport, FESL messages, SSLv2 |
 | `internal/storage` | PostgreSQL queries, transactions and embedded migrations |
 | `tests/` | Public-API suites mirroring the source path; harnesses in `tests/support` |
+| `configs/` | Title DNS examples and the TSFP FESL certificate the image ships |
+| `deploy/`, `scripts/` | RackNerd deploy and backup scripts, relay units; the Go-in-Docker, PostgreSQL and integration test runners, the TSFP importer |
+| `tools/` | The publication audit and its tests |
 
 Start a new behavior in its adapter. Shared behavior belongs in
 `internal/service/<name>` once two titles need the same tested contract; a
@@ -32,7 +35,11 @@ shared service never checks a title's key, so add an option instead. Titles
 reach services through small interfaces they declare. Identical command names
 can hide different field meanings, reply order or session lifetimes, so keep
 those differences visible in each adapter ([what stays per title](docs/services/README.md#what-stays-in-the-titles)).
-Adding a title follows [Adding a title](docs/architecture.md#adding-a-title).
+Adding a title follows [Adding a title](docs/architecture.md#adding-a-title);
+also add its ports to [ports](docs/ports.md), its settings to `compose.yaml`,
+`.env.example` and [deployment](docs/deployment.md), its rows to the README
+games, DNS and ports tables and the [composition table](docs/services/README.md#composition),
+and a DNS example under `configs/`.
 
 Accounts, personas, account profiles, friends, blocks and presence are shared
 by every title; stats, reports, mail, rooms and title content are per title
@@ -42,8 +49,10 @@ new files in `internal/storage/migrations`; never edit an applied migration.
 [Quetzal](https://github.com/dead-game-entrepreneurs/quetzal),
 [AngelWare](https://github.com/dead-game-entrepreneurs/angelware) and
 Tubisoft follow the same layout. Check the client protocol before reusing a
-mechanism across repos, and record the source and preserve notices when
-adapting code from another project.
+mechanism across repos. When adapting code from another project, keep its
+license header, check its license is GPLv3-compatible, and record it in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); add every new Go module
+compiled into a binary there too.
 
 ## Work from client evidence
 
@@ -63,10 +72,12 @@ test reconnects when changing ownership or cleanup. If code takes both locks,
 the NASCAR lobby lock comes before the Messenger lock. Log and call storage
 outside locks where you can.
 
-Prefer adaptive relay for Internet play when the stock client can switch after
-a direct failure. If it cannot, provide a forced relay option and document how
-to enable it. Explain client limitations that rule out either approach and
-identify which routes have been verified.
+Changing a title's connectivity (peer handoff, demangler pairs, relay) needs a
+relay assessment in the pull request or `docs/games/<key>/`. Prefer adaptive
+relay for Internet play when the stock client can switch after a direct
+failure. If it cannot, provide a forced relay option and document how to enable
+it. Explain client limitations that rule out either approach and identify which
+routes have been verified, with working-direct and blocked-direct outcomes.
 
 ## Verify
 
@@ -100,9 +111,10 @@ passes (`.github/workflows/deploy.yml`), so work on a branch.
 Keep handwritten code comments to about two lines; explain why the code is
 needed or what constraint it preserves, and put longer explanations in
 `docs/games/<key>/` or `docs/services/` with a link. Update `.env.example`,
-`compose.yaml`, the README and [deployment](docs/deployment.md) together when an operator-facing setting or port
-changes, and keep the [architecture](docs/architecture.md) and
-[service pages](docs/services/README.md) current with the code. Put title DNS
+`compose.yaml`, [deployment](docs/deployment.md), [ports](docs/ports.md) and
+the README together when an operator-facing setting or port changes, and keep
+the [architecture](docs/architecture.md) and [service pages](docs/services/README.md)
+current with the code. Put title DNS
 examples in `configs/` with documentation addresses. Keep synthetic test
 coverage separate from behavior verified on PCSX2 or hardware.
 
@@ -117,4 +129,5 @@ other IPv4 addresses (tests may use private ones), real email addresses,
 home-directory paths and key material. Its `--git` mode reads only tracked and
 staged files, so `git add` new files first. Never commit `.env` files,
 credentials, database contents or dumps, packet captures, logs, disc images or
-decompiler output. Review the staged file list before publishing.
+decompiler output ([publication boundary](docs/deployment.md#publication-boundary)).
+Review the staged file list before publishing.
