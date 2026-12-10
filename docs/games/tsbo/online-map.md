@@ -20,9 +20,10 @@ separate LAN devices; see [status](#status).
 
 | Feature | Status |
 | --- | --- |
-| Directory, accounts, personas, lobbies, chat, invites and `+ses` | ✅ two emulators (PCSX2 Sockets mode, separate LAN devices) |
+| Directory, accounts, personas, lobbies, chat, invites and `+ses` | ✅ two emulators (PCSX2 Sockets mode, separate LAN devices): wrong password, persona delete and re-create, room counts across moves and back-out, invite decline both ways |
 | Forced relay: ProtoMangle fallback to the relay on UDP 10901 | ✅ visit played, direct game UDP blocked by firewall |
-| Direct visit | 🧪 synthetic handoff test |
+| ProtoMangle fallback connecting the consoles directly (no relay) | ✅ visit played under `auto` on a LAN |
+| Direct attempt with a PCSX2 Sockets-mode host | ❌ cannot connect: Sockets mode drops UDP from addresses the console has not sent to, and the host only listens; the fallback takes over |
 | `auto` relay between public addresses | 🧪 relay admission test only; no lobby or PCSX2 test |
 | Same-router PCSX2 Sockets pairs through the relay | 🧪 synthetic tests; `addr` value seen on PCSX2 |
 | Relayed voice on UDP 6000 | 🧪 synthetic tests; no headset tested |
@@ -156,7 +157,19 @@ after the direct attempt, and the visit loaded. A packet count showed each
 console sending from local port 3658 to the relay on UDP 10901, with the relay
 forwarding both ways and no direct traffic. That confirms the host's CommSRP
 listen sends to its given address. Neither client sent `/connectionStatus`.
-Synthetic only: the direct handoff, relay forwarding for voice and same-router
+
+Demangler fallback without relay (`auto`, private LAN addresses) on
+2026-12-10, captured on the wire. The guest's 10 s direct attempt went from its
+local port 3659 to the host's 3658 and got no answer. PCSX2's Sockets mode
+drops UDP from a source the emulated console has not sent to
+(`UDP_FixedPort::Recv`), and the listening host had sent nothing. The guest
+then polled `/getPeerAddress` (`myIP=192.0.2.100`, `myPort=3658`) and received
+`status=probe` until the host started its own fallback 17 s after `+ses`. Both
+got `success` with the other's LAN address and port 3658 within a second.
+Game traffic then ran directly between the two 3658 ports, about 15–20 packets
+a second each way. When one Sim quit the visit, the other reported a lost
+connection.
+Synthetic only: relay forwarding for voice and same-router
 pairs, and relay admission for public addresses under `auto`. No test yet
 selects the relay in `auto` through the lobby, since loopback peers are not
 public addresses.
