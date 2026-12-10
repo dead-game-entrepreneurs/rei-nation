@@ -9,19 +9,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/fesl"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/ssl2/ssl2test"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 )
 
 func TestHelloPingGoodbye(t *testing.T) {
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	def := Definition(false)
-	h := def.New(game.Options{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	h := def.New(title.Env{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	// Exercise the FESL transaction logic over a plain listener; the SSL
@@ -29,33 +30,25 @@ func TestHelloPingGoodbye(t *testing.T) {
 	go func() { done <- aries.ServeWithOptions(ctx, ln, h, aries.ServeOptions{IdleTimeout: idleTimeout}) }()
 	defer func() {
 		cancel()
-		if err := <-done; err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, <-done)
 	}()
 
 	conn, err := net.Dial("tcp4", ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
 	send := func(code uint32, txn string, fields ...fesl.Field) {
 		t.Helper()
-		if err := fesl.Encode("fsys", code, txn, fields...).Write(conn); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, fesl.Encode("fsys", code, txn, fields...).Write(conn))
 	}
 	expect := func(code uint32, txn string) fesl.Message {
 		t.Helper()
 		f, err := aries.Read(conn)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		m := fesl.Decode(f)
-		if m.Service != "fsys" || m.Code != code || m.TXN != txn {
-			t.Fatalf("got %s %#x %q, want fsys %#x %q", m.Service, m.Code, m.TXN, code, txn)
-		}
+		require.Equal(t, "fsys", m.Service)
+		require.Equal(t, code, m.Code, "%s reply code", txn)
+		require.Equal(t, txn, m.TXN)
 		return m
 	}
 
@@ -66,72 +59,55 @@ func TestHelloPingGoodbye(t *testing.T) {
 	// is pointed at the address it reached rather than the public 192.0.2.10.
 	for key, want := range map[string]string{"theaterIp": "127.0.0.1", "theaterPort": "18041",
 		"messengerIp": "127.0.0.1", "messengerPort": "18042"} {
-		if got, _ := hello.Get(key); got != want {
-			t.Errorf("%s = %q, want %q", key, got, want)
-		}
+		got, _ := hello.Get(key)
+		assert.Equal(t, want, got, key)
 	}
 
 	// Aries listeners send a heartbeat every five seconds. FESL must not.
 	conn.SetReadDeadline(time.Now().Add(5500 * time.Millisecond))
-	if f, err := aries.Read(conn); err == nil {
-		t.Fatalf("unexpected server frame %q", f.Tag)
-	} else if ne, ok := err.(net.Error); !ok || !ne.Timeout() {
-		t.Fatal(err)
-	}
+	f, err := aries.Read(conn)
+	require.Error(t, err, "unexpected server frame %q", f.Tag)
+	ne, ok := err.(net.Error)
+	require.True(t, ok && ne.Timeout(), "want a read timeout, got %v", err)
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
 
 	send(0xc0000002, "Ping")
 	expect(0xc0000002, "Ping")
 
 	send(0xc0000003, "Goodbye", fesl.Field{Key: "reason", Value: "1"})
-	if _, err := aries.Read(conn); err != io.EOF {
-		t.Fatalf("after Goodbye: %v, want EOF", err)
-	}
+	_, err = aries.Read(conn)
+	require.Equal(t, io.EOF, err, "after Goodbye")
 }
 
 // TestServeOverSSL drives the retail path: SSL 2.0 handshake, then Hello and
 // its reply over the encrypted stream.
 func TestServeOverSSL(t *testing.T) {
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	def := Definition(false)
-	h := def.New(game.Options{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	h := def.New(title.Env{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- def.Serve(ctx, ln, h) }()
 	defer func() {
 		cancel()
-		if err := <-done; err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, <-done)
 	}()
 
 	raw, err := net.Dial("tcp4", ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer raw.Close()
 	raw.SetDeadline(time.Now().Add(5 * time.Second))
 	secure, err := ssl2test.Dial(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 
-	if err := fesl.Encode("fsys", 0xc0000001, "Hello",
-		fesl.Field{Key: "clientString", Value: "gera"}).Write(secure); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, fesl.Encode("fsys", 0xc0000001, "Hello",
+		fesl.Field{Key: "clientString", Value: "gera"}).Write(secure))
 	f, err := aries.Read(secure)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	m := fesl.Decode(f)
-	if m.Service != "fsys" || m.TXN != "Hello" {
-		t.Fatalf("got %s %q, want fsys Hello", m.Service, m.TXN)
-	}
-	if got, _ := m.Get("theaterPort"); got != "18041" {
-		t.Fatalf("theaterPort = %q, want 18041", got)
-	}
+	require.Equal(t, "fsys", m.Service)
+	require.Equal(t, "Hello", m.TXN)
+	got, _ := m.Get("theaterPort")
+	require.Equal(t, "18041", got, "theaterPort")
 }

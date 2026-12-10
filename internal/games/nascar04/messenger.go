@@ -22,7 +22,10 @@ type buddyClient struct {
 	name, show     string
 	title, product string
 	watch          map[string]struct{}
-	inboxReady     bool
+	// buddies are the accepted friends this client was shown; only they see
+	// a presence published by another title.
+	buddies    map[string]struct{}
+	inboxReady bool
 }
 
 type messenger struct {
@@ -153,7 +156,7 @@ func (m *messenger) authenticate(conn *aries.Client, f map[string]string) {
 			title = messengerTitle
 		}
 		user = &buddyClient{conn: conn, name: owner.persona, owner: owner, show: "CHAT", title: title, product: product,
-			watch: make(map[string]struct{})}
+			watch: make(map[string]struct{}), buddies: make(map[string]struct{})}
 		if prior := m.online[user.name]; prior != nil {
 			m.remove(prior)
 			prior.conn.CloseWithReason("replaced by Messenger sign-in")
@@ -282,15 +285,19 @@ func (m *messenger) roster(ctx context.Context, user *buddyClient, id, list stri
 	if list != "I" {
 		list = "B"
 	}
-	entries, err := m.store.Roster(ctx, gameKey, user.name, list)
+	entries, err := m.store.Roster(ctx, user.name, list)
 	if err != nil {
 		user.conn.Send(aries.Reply("RGETfail", map[string]string{"ID": id, "SIZE": "0"}))
 		return
 	}
 	user.conn.Send(aries.Reply("RGET", map[string]string{"ID": id, "SIZE": strconv.Itoa(len(entries))}))
+	if list == "B" {
+		clear(user.buddies)
+	}
 	for _, name := range entries {
 		sendRoster(user, id, name)
-		if list == "B" {
+		if list == "B" && len(user.buddies) < 200 {
+			user.buddies[name] = struct{}{}
 			m.watch(user, name)
 		}
 	}
@@ -306,7 +313,7 @@ func (m *messenger) subscription(ctx context.Context, user *buddyClient, tag, ta
 		delete(user.watch, other)
 		return
 	}
-	if allowed, err := m.store.CanContact(ctx, gameKey, user.name, other); err == nil && allowed {
+	if allowed, err := m.store.CanContact(ctx, user.name, other); err == nil && allowed {
 		m.watch(user, other)
 	}
 }
@@ -353,7 +360,7 @@ func (m *messenger) relationship(ctx context.Context, user *buddyClient, tag, id
 		m.addBuddy(ctx, user, tag, other, reply)
 		return
 	}
-	changed, err := m.store.ChangeBuddy(ctx, gameKey, user.name, other, op)
+	changed, err := m.store.ChangeBuddy(ctx, user.name, other, op)
 	if err != nil {
 		user.conn.Send(aries.Reply(tag+"fail", reply))
 		return
@@ -364,8 +371,10 @@ func (m *messenger) relationship(ctx context.Context, user *buddyClient, tag, id
 	user.conn.Send(aries.Reply(tag, reply))
 	if changed && (op == "remove" || op == "block") {
 		delete(user.watch, other)
+		delete(user.buddies, other)
 		if to := m.online[other]; to != nil {
 			delete(to.watch, user.name)
+			delete(to.buddies, user.name)
 		}
 	}
 }
@@ -381,9 +390,11 @@ func (m *messenger) addBuddy(ctx context.Context, user *buddyClient, tag, other 
 	if !added {
 		return
 	}
+	user.buddies[other] = struct{}{}
 	m.watch(user, other)
 	if recipient := m.online[other]; recipient != nil {
 		sendRoster(recipient, "1", user.name)
+		recipient.buddies[user.name] = struct{}{}
 		m.watch(recipient, user.name)
 		if notice.ID != 0 && recipient.inboxReady {
 			m.deliver(recipient, notice)
@@ -408,29 +419,118 @@ func sendRoster(user *buddyClient, id, name string) {
 func (m *messenger) watch(user *buddyClient, other string) {
 	if len(user.watch) < 200 {
 		user.watch[other] = struct{}{}
-		m.presence(user, other)
+		m.presence(user, other, false)
+		m.followElsewhere(other)
 	}
 }
 
+// broadcast publishes name's presence here and pushes it to its watchers.
+// Callers hold m.mu.
 func (m *messenger) broadcast(name string) {
+	m.lobby.opts.Presence.Set(gameKey, name, m.status(name))
+	m.notifyWatchers(name)
+	m.followElsewhere(name)
+}
+
+// notifyWatchers pushes name's local presence; only remotePresence, after its
+// friendship check, shows another title's.
+func (m *messenger) notifyWatchers(name string) {
 	for _, viewer := range m.online {
 		if _, subscribed := viewer.watch[name]; subscribed {
-			m.presence(viewer, name)
+			m.presence(viewer, name, false)
 		}
 	}
 }
 
-func (m *messenger) presence(viewer *buddyClient, name string) {
-	fields := map[string]string{"USER": name, "SHOW": "DISC", "TITL": ""}
+// followElsewhere rechecks and shows name's status in another title once it
+// has none here. Callers hold m.mu; the check runs outside it.
+func (m *messenger) followElsewhere(name string) {
+	if m.status(name) != nil {
+		return
+	}
+	if _, ok := m.lobby.opts.Presence.Elsewhere(gameKey, name); ok {
+		go m.remotePresence(context.Background(), name)
+	}
+}
+
+// remotePresence follows a persona's presence in another title while it has
+// none here, first dropping cached buddies whose friendship ended elsewhere.
+func (m *messenger) remotePresence(ctx context.Context, name string) {
+	m.mu.Lock()
+	var viewers []*buddyClient
+	for _, viewer := range m.online {
+		if _, buddy := viewer.buddies[name]; buddy {
+			viewers = append(viewers, viewer)
+		}
+	}
+	m.mu.Unlock()
+	current := make(map[string]bool)
+	if len(viewers) > 0 {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		friends, _ := m.store.AcceptedFriends(ctx, name)
+		cancel()
+		for _, friend := range friends {
+			current[friend.Name] = true
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	checked := make(map[*buddyClient]bool, len(viewers))
+	for _, viewer := range viewers {
+		if current[viewer.name] {
+			checked[viewer] = true
+		} else {
+			delete(viewer.buddies, name)
+		}
+	}
+	if m.status(name) != nil {
+		return
+	}
+	// Viewers that cached name during the query wait for their own recheck,
+	// which their roster load queued.
+	for _, viewer := range m.online {
+		if _, subscribed := viewer.watch[name]; subscribed {
+			m.presence(viewer, name, checked[viewer])
+		}
+	}
+}
+
+// status is name's presence fields here, or nil when it is offline here.
+func (m *messenger) status(name string) map[string]string {
 	if other := m.online[name]; other != nil {
-		fields["SHOW"], fields["TITL"] = other.show, other.title
+		fields := map[string]string{"SHOW": other.show, "TITL": other.title}
 		// The retail presence reader uses PROD to mark an online buddy as playing.
 		if other.product != "" {
 			fields["PROD"] = other.product
 		}
-	} else if m.lobbyOnline[name] != nil {
+		return fields
+	}
+	if m.lobbyOnline[name] != nil {
 		// Keep the buddy eligible for room challenges while Messenger reconnects.
-		fields["SHOW"], fields["TITL"], fields["PROD"] = "CHAT", messengerTitle, lobbyPresenceProduct
+		return map[string]string{"SHOW": "CHAT", "TITL": messengerTitle, "PROD": lobbyPresenceProduct}
+	}
+	return nil
+}
+
+func (m *messenger) presence(viewer *buddyClient, name string, remote bool) {
+	fields := map[string]string{"USER": name, "SHOW": "DISC", "TITL": ""}
+	status := m.status(name)
+	if _, buddy := viewer.buddies[name]; status == nil && remote && buddy {
+		// Without PROD the buddy menu (0x282c50) offers no Challenge to a
+		// player in another title; see docs/services/presence.md.
+		if s, ok := m.lobby.opts.Presence.Elsewhere(gameKey, name); ok {
+			status = map[string]string{"SHOW": "CHAT"}
+			for _, key := range []string{"SHOW", "TITL"} {
+				if value, ok := s.Fields[key]; ok {
+					status[key] = value
+				}
+			}
+		}
+	}
+	for _, key := range []string{"SHOW", "TITL", "PROD"} {
+		if value, ok := status[key]; ok && wireText(value, 64) {
+			fields[key] = value
+		}
 	}
 	viewer.conn.Send(aries.Reply("PGET", fields))
 }

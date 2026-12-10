@@ -1,90 +1,114 @@
 # Working on Rei Nation
 
-Rei Nation implements EA Nation online services for stock game clients. The
-first adapter is the US PS2 release of NASCAR Thunder 2004. Read the
-[README](README.md) for setup and the
-[NASCAR 04 network map](docs/games/nascar04/online-map.md) before changing that
-adapter's wire behavior.
+Rei Nation revives EA Nation's Aries and FESL online services for unmodified
+PS2 clients: NASCAR Thunder 2004 (`nascar04`), GoldenEye: Rogue Agent (`gera`)
+and TimeSplitters: Future Perfect (`tsfp`). One process runs every selected
+title; each title is an adapter that composes shared services (the ProtoMangle
+demangler, Messenger presence) and shares one account per player. Read the
+[README](README.md) and [architecture](docs/architecture.md) first, then the
+[service pages](docs/services/README.md) and the title's notes under
+`docs/games/<key>/` before changing wire behavior.
 
 ## Where code goes
 
 | Path | Owns |
 | --- | --- |
-| `cmd/rei-nation` | Process entry point and explicit title registration |
-| `internal/app` | Configuration validation, listener setup, readiness, and shutdown |
-| `internal/game` | The contract between the process and a title adapter |
-| `internal/protocol/aries` | Shared Aries frame encoding, TCP transport, and wire primitives |
-| `internal/connectivity` | Shared peer introduction mechanisms such as ProtoMangle |
-| `internal/storage` | PostgreSQL schema, queries, and transactions |
-| `internal/games/<title>` | Command handling, wire field choices, rooms, social behavior, races, and title-specific relay policy |
+| `cmd/rei-nation` | Process entry point; `definitions()` registers every title |
+| `cmd/rei-relay`, `cmd/tsfp-relay` | Remote relay nodes for GoldenEye and TSFP |
+| `internal/app` | `REI_NATION_*` configuration, title selection and port validation |
+| `internal/server` | Listener binding, shared-service and title construction, readiness, shutdown |
+| `internal/service` | `Runner` and the UDP and HTTP serving loops |
+| `internal/service/<name>` | A shared service and its options (`demangler`, `presence`) |
+| `internal/title` | `Definition`, `Services`, `Env`, `Runtime`: the server–title contract |
+| `internal/game` | `game.Info`: a title's key and the ports it owns |
+| `internal/games/<key>` | Command handling, wire field choices, rooms, social behavior, races, title relay policy |
+| `internal/protocol/{aries,fesl,ssl2}` | Aries framing and transport, FESL messages, SSLv2 |
+| `internal/storage` | PostgreSQL queries, transactions and embedded migrations |
+| `tests/` | Public-API suites mirroring the source path; harnesses in `tests/support` |
 
-Start a new behavior in its adapter. Reuse an existing shared package when it
-already implements the same contract. Extract new shared code when real callers
-need the same behavior and you can test that common behavior independently.
-Identical command names or similar menus can hide different field meanings,
-reply order, or session lifetimes. Keep those differences visible in each adapter.
+Start a new behavior in its adapter. Shared behavior belongs in
+`internal/service/<name>` once two titles need the same tested contract; a
+shared service never checks a title's key, so add an option instead. Titles
+reach services through small interfaces they declare. Identical command names
+can hide different field meanings, reply order or session lifetimes, so keep
+those differences visible in each adapter ([what stays per title](docs/services/README.md#what-stays-in-the-titles)).
+Adding a title follows [Adding a title](docs/architecture.md#adding-a-title).
 
-[Quetzal](https://github.com/dead-game-entrepreneurs/quetzal) and
-[Angelware](https://github.com/dead-game-entrepreneurs/angelware) are references
-for explicit adapter registration, shared protocol primitives, title-scoped
-state, Docker setup, and documented DNS. Check the client protocol before reusing
-a mechanism across repos. For example, NASCAR 04 selects one peer endpoint before
-the race, so its relay decision belongs in the NASCAR adapter. Record the source
-and preserve applicable notices when adapting code from another project.
+Accounts, personas, account profiles, friends, blocks and presence are shared
+by every title; stats, reports, mail, rooms and title content are per title
+([shared accounts](docs/architecture.md#shared-accounts)). Schema changes are
+new files in `internal/storage/migrations`; never edit an applied migration.
 
-Prefer adaptive relay for Internet play when the stock client can switch after
-a direct failure. If the client lacks that path, provide a forced relay option
-for Internet play and document how to enable it. Explain client limitations
-that rule out either approach and identify which routes have been verified.
+[Quetzal](https://github.com/dead-game-entrepreneurs/quetzal),
+[AngelWare](https://github.com/dead-game-entrepreneurs/angelware) and
+Tubisoft follow the same layout. Check the client protocol before reusing a
+mechanism across repos, and record the source and preserve notices when
+adapting code from another project.
 
 ## Work from client evidence
 
-1. Identify the title, region, disc revision, and menu action. Trace the ordinary
-   path through the client and the server before editing either side of the flow.
-2. Use Ghidra, a redacted packet timeline, or a reproducible retail test to check
-   command names, directions, separators, reply order, and socket lifetime.
-   Label what the client sent, what the server inferred, and what remains open.
-3. Reproduce the problem through the usual handler or service. Add a focused
-   regression case to the existing test suite where it can catch the failure.
-   Use synthetic accounts and frames. Update the title's notes when you establish
-   new protocol behavior or change a compatibility decision.
+1. Identify the title, region, disc revision and menu action. Trace the
+   ordinary path through the client and the server before editing either side.
+2. Use Ghidra, the PCSX2 debugger, a redacted packet timeline or a reproducible
+   retail test to check command names, directions, separators, reply order and
+   socket lifetime. Label what the client sent, what the server inferred and
+   what remains open, in the title's notes.
+3. Reproduce the problem through the usual handler or service and add a
+   focused regression case. Use synthetic accounts and frames.
 
-Treat login, persona selection, room membership, Messenger, and race admission
-as distinct lifetimes. NASCAR 04 can replace its lobby socket before reporting a
-race while its Messenger socket stays open. Preserve report deduplication and
+Treat login, persona selection, room membership, Messenger and race admission
+as distinct lifetimes. NASCAR 04 can replace its lobby socket before reporting
+a race while its Messenger socket stays open. Preserve report deduplication and
 test reconnects when changing ownership or cleanup. If code takes both locks,
-the NASCAR lobby lock comes before the Messenger lock.
+the NASCAR lobby lock comes before the Messenger lock. Log and call storage
+outside locks where you can.
 
-## Verify and document changes
+Prefer adaptive relay for Internet play when the stock client can switch after
+a direct failure. If it cannot, provide a forced relay option and document how
+to enable it. Explain client limitations that rule out either approach and
+identify which routes have been verified.
 
-Use the Go version in [go.mod](go.mod). For Go changes run:
+## Verify
+
+`scripts/go` runs the Go version pinned in [go.mod](go.mod) in Docker (a local
+Go of that version works too). CI (`.github/workflows/go.yml`) runs the
+equivalent of:
 
 ```sh
-gofmt -l cmd internal
-go test -race ./...
-go vet ./...
-go build -o bin/rei-nation ./cmd/rei-nation
+scripts/go fmt ./...                # CI fails on: gofmt -l cmd internal tests
+scripts/go vet ./...
+scripts/go mod tidy -diff
+scripts/test-postgres -race ./...   # disposable PostgreSQL; every test, including database-backed ones
+scripts/go build -o bin/rei-nation ./cmd/rei-nation
+scripts/test-integration.sh         # Linux with Docker, OpenSSL and a local Go with cgo
 ```
 
-Format changed Go files before committing. Use
-[`scripts/test-integration.sh`](scripts/test-integration.sh) on Linux with Docker
-and OpenSSL for changes to PostgreSQL, listeners, or flows that cross services.
-It starts its own loopback Compose project and database. Keep the live stack
-available while testing changes. Coordinate any restart with the person running
-the console test.
+`scripts/go test ./...` is the quick run without a database. `-race` needs
+cgo, which `scripts/test-postgres` has (or set
+`REI_NATION_GO_IMAGE=golang:1.27.4` for `scripts/go`). The integration script
+runs the host's `go test -race` against its loopback stack, so it needs the
+go.mod Go version installed locally with a working cgo toolchain. Run the integration
+script for changes to PostgreSQL, listeners or flows that cross services. Keep
+the live stack available while testing; coordinate any restart with the person
+running the console test. A push to `main` deploys to production after CI
+passes (`.github/workflows/deploy.yml`), so work on a branch.
 
-Keep new and edited handwritten code comments to at most two lines. Explain
-why the code is needed or what constraint it preserves. Put longer explanations
-in the title's notes and link to them from the code.
+## Docs, logs and publication
 
-Update [`.env.example`](.env.example), [`compose.yaml`](compose.yaml), and the
-[README](README.md) when an operator-facing setting changes. Put title DNS
-examples in [`configs/`](configs/) with documentation addresses. List DNS names,
-ports, and relay options that the title actually uses. Keep synthetic test
-coverage separate from behavior verified on PCSX2 or physical hardware.
+Keep handwritten code comments to about two lines; explain why the code is
+needed or what constraint it preserves, and put longer explanations in
+`docs/games/<key>/` or `docs/services/` with a link. Update `.env.example`,
+`compose.yaml` and the README together when an operator-facing setting or port
+changes, and keep the [architecture](docs/architecture.md) and
+[service pages](docs/services/README.md) current with the code. Put title DNS
+examples in `configs/` with documentation addresses. Keep synthetic test
+coverage separate from behavior verified on PCSX2 or hardware.
 
-Track public source, synthetic fixtures, and sanitized protocol notes. Keep
-local `.env` files, credentials, database contents, packet captures, disc images,
-and decompiler exports outside commits. Use connection IDs, command names, and
-status codes in logs and reports. Redact account details, session keys, and
-message bodies from examples. Review the staged file list before publishing.
+Logs show client IPs and account and persona names on purpose; never log
+passwords, message text, session keys, tickets or key material. Use connection
+IDs, command names and status codes.
+
+Docs, tests and fixtures use only documentation addresses (192.0.2.0/24,
+198.51.100.0/24, 203.0.113.0/24) and loopback. Never commit `.env` files,
+credentials, database contents or dumps, packet captures, logs, disc images or
+decompiler output. Review the staged file list before publishing.

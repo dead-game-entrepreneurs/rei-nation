@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"regexp"
 	"strconv"
@@ -14,36 +15,42 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/connectivity"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/service"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 
 	"golang.org/x/crypto/bcrypt"
 )
 
-func Definition() game.Definition {
-	return game.Definition{Key: gameKey, TCPPort: 10600, AuxTCP: []uint16{buddyPort, guestPort},
-		UDP: []uint16{guestPort, hostPort, peerPort}, New: func(opts game.Options) game.Runtime {
-			rooms := initialRooms()
-			l := &lobby{
-				opts: opts, players: make(map[*aries.Client]*player), online: make(map[string]*player),
-				rooms: rooms, nextRoom: len(rooms) + 1, races: make(map[int64][]*raceSession),
+func Definition() title.Definition {
+	// Race packets to the guest arrive on the demangler's UDP port; see relay.go.
+	return title.Definition{Info: game.Info{Key: gameKey, TCPPort: 10600, AuxTCP: []uint16{buddyPort},
+		UDP: []uint16{hostPort, peerPort}}, Services: title.Services{DemanglerOther: true}, New: func(opts title.Env) title.Runtime {
+		rooms := initialRooms()
+		l := &lobby{
+			opts: opts, players: make(map[*aries.Client]*player), online: make(map[string]*player),
+			rooms: rooms, nextRoom: len(rooms) + 1, races: make(map[int64][]*raceSession),
+		}
+		l.stats, _ = opts.Store.(storage.RaceStore)
+		l.accounts, _ = opts.Store.(storage.AccountManagementStore)
+		l.reports, _ = opts.Store.(storage.ReportStore)
+		if store, ok := opts.Store.(storage.MessengerStore); ok && opts.AuxTCP[buddyPort] != nil {
+			l.buddy = &messenger{lobby: l, store: store, clients: make(map[*aries.Client]*buddyClient),
+				online: make(map[string]*buddyClient), lobbyOnline: make(map[string]*player),
+				pendingAuth: make(map[*aries.Client]time.Time)}
+		}
+		if opts.Demangler != nil && opts.UDP[hostPort] != nil && opts.UDP[peerPort] != nil {
+			l.demangler = opts.Demangler
+			l.relay = &raceRelay{mode: opts.Relay, pairs: make(map[netip.Addr]*relayPair), sockets: map[uint16]*net.UDPConn{
+				guestPort: l.demangler.Conn(), hostPort: opts.UDP[hostPort], peerPort: opts.UDP[peerPort]}}
+			if !l.demangler.HandleOther(func(from netip.AddrPort, data []byte) { l.relay.forward(guestPort, from, data) }) {
+				opts.Log.Error("demangler UDP already claimed; race relay disabled on guest port")
 			}
-			l.stats, _ = opts.Store.(storage.RaceStore)
-			l.accounts, _ = opts.Store.(storage.AccountManagementStore)
-			l.reports, _ = opts.Store.(storage.ReportStore)
-			if store, ok := opts.Store.(storage.MessengerStore); ok && opts.AuxTCP[buddyPort] != nil {
-				l.buddy = &messenger{lobby: l, store: store, clients: make(map[*aries.Client]*buddyClient),
-					online: make(map[string]*buddyClient), lobbyOnline: make(map[string]*player),
-					pendingAuth: make(map[*aries.Client]time.Time)}
-			}
-			if opts.UDP[guestPort] != nil {
-				l.demangler = connectivity.NewDemangler(opts.PublicIP, guestPort)
-				l.relay = &raceRelay{mode: opts.Relay, sockets: opts.UDP, pairs: make(map[netip.Addr]*relayPair)}
-			}
-			return l
-		}}
+		}
+		return l
+	}}
 }
 
 const gameKey = "nascar04"
@@ -54,17 +61,15 @@ func (l *lobby) Services() []func(context.Context) error {
 		services = append(services, func(ctx context.Context) error {
 			return aries.ServeWithHeartbeat(ctx, l.opts.AuxTCP[buddyPort], l.buddy, "PING")
 		}, l.buddy.monitorConnections)
+		if l.opts.Presence != nil {
+			services = append(services, l.opts.Presence.Follow(gameKey, l.buddy.remotePresence))
+		}
 	}
-	if l.demangler != nil {
-		services = append(services, func(ctx context.Context) error {
-			return connectivity.ServeHTTP(ctx, l.opts.AuxTCP[guestPort], l.demangler)
-		})
-		for _, port := range []uint16{guestPort, hostPort, peerPort} {
+	if l.relay != nil {
+		for _, port := range []uint16{hostPort, peerPort} {
 			services = append(services, func(ctx context.Context) error {
-				return connectivity.ServeUDP(ctx, l.opts.UDP[port], func(from netip.AddrPort, data []byte) {
-					if port != guestPort || !l.demangler.Probe(from, data) {
-						l.relay.forward(port, from, data)
-					}
+				return service.ServeUDP(ctx, l.opts.UDP[port], func(from netip.AddrPort, data []byte) {
+					l.relay.forward(port, from, data)
 				})
 			})
 		}
@@ -93,7 +98,7 @@ type player struct {
 }
 
 type lobby struct {
-	opts game.Options
+	opts title.Env
 	// Room changes and their queued notifications share one order.
 	mu         sync.Mutex
 	players    map[*aries.Client]*player
@@ -102,12 +107,15 @@ type lobby struct {
 	nextRoom   int
 	races      map[int64][]*raceSession // Recent matches by stable persona ID.
 	buddy      *messenger
-	demangler  *connectivity.Demangler
+	demangler  raceDemangler
 	relay      *raceRelay
 	stats      storage.RaceStore
 	identityMu sync.Mutex // Serializes persona selection and deletion.
 	accounts   storage.AccountManagementStore
 	reports    storage.ReportStore
+
+	// refusedPairs counts demangler refusals so Handle logs them after l.mu.
+	refusedPairs int
 }
 
 func (l *lobby) Handle(ctx context.Context, c *aries.Client, f aries.Frame) {
@@ -119,7 +127,7 @@ func (l *lobby) Handle(ctx context.Context, c *aries.Client, f aries.Frame) {
 		c.Send(aries.Reply("@tic", nil))
 		return
 	case "@dir":
-		c.Send(aries.Reply("@dir", map[string]string{"ADDR": l.opts.PublicIP.String(), "PORT": strconv.Itoa(int(l.opts.TCPPort))}))
+		c.Send(aries.Reply("@dir", map[string]string{"ADDR": l.opts.PublicIP.String(), "PORT": strconv.Itoa(int(l.opts.Info.TCPPort))}))
 		return
 	case "skey":
 		c.Send(aries.Reply("skey", map[string]string{"SKEY": "$" + aries.SSC2Key}))
@@ -189,8 +197,13 @@ func (l *lobby) Handle(ctx context.Context, c *aries.Client, f aries.Frame) {
 		l.reportPlayer(ctx, p, fields["PERS"])
 	default:
 		l.mu.Lock()
-		defer l.mu.Unlock()
 		l.handleLobby(p, f.Tag, fields)
+		refused := l.refusedPairs
+		l.refusedPairs = 0
+		l.mu.Unlock()
+		if refused > 0 {
+			l.opts.Log.Warn("demangler session limit reached; race pair not admitted", "conn", c.ID())
+		}
 	}
 }
 

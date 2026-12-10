@@ -385,7 +385,11 @@ func (l *lobby) challenge(p *player, f map[string]string) {
 		relayed = true
 	}
 	if l.demangler != nil {
-		race.release = append(race.release, l.demangler.Admit(strings.ToLower(host.persona), hostIP, guestIP, now.Add(20*time.Minute)))
+		release, ok := l.demangler.Admit(strings.ToLower(host.persona), hostIP, guestIP, now.Add(20*time.Minute))
+		race.release = append(race.release, release)
+		if !ok {
+			l.refusedPairs++
+		}
 	}
 	var random [4]byte
 	rand.Read(random[:])

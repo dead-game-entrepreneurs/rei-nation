@@ -317,7 +317,8 @@ handler (near `0x4ccf88`) replaces `T` with `S` on an `A` carrying `S`, and a
 
 - Static: `GameSpyPreAuth` returns a `ticket` for a GameSpy match browser. Not
   implemented; may not be needed when the EA theater carries the browser.
-- Static: ProtoMangle at `demangler.ea.com` with game feature `gera-ps2-2004`.
+- Static: ProtoMangle at `demangler.ea.com` with game feature `gera-ps2-2004`;
+  see [Voice chat](#voice-chat).
 - `acct GetAccount` backs Account Options (seen live 2026-11-26; it was
   unanswered, so the screen waited). `accountinfo.go` answers with `name`,
   `email`, `countryCode`, `countryDesc`, `userId`, `DOBDay`, `DOBMonth`,
@@ -328,3 +329,37 @@ handler (near `0x4ccf88`) replaces `T` with `S` on an `A` carrying `S`, and a
   Both log their request field names. Unknown `acct` transactions now get an
   error reply instead of none.
 - Static: EA voice chat through `VOIPF.IRX`.
+
+## Voice chat
+
+Addresses refer to `GE2/GE2RDVD.ELF` (load address `0x106600`).
+
+- Static: the voice connector at `0x1fde70` creates ProtoMangle with
+  `demangler.ea.com`, port `3658` and feature `gera-ps2-2004`, then connects
+  from local port `6000`. On success it starts EA voice at the demangled
+  endpoint. Otherwise it falls back to the player's normal address.
+- Static: `GE2/IOP/DRTYSCKF.IRX` sends ProtoMangle `version=1.0`, including
+  `POST /connectionStatus` with `gameFeatureID`. The wire format is in the
+  [demangler service page](../../services/demangler.md).
+- Static: the session ID is `"%ligera%li"` over two players' user IDs, smaller
+  first (for example `20gera30`). The IDs are each player's 64-bit `aUserId`
+  at offset `0x48` of the game's player record, set by `0x2eab28`.
+- Inferred: `aUserId` is the Theater `UID`, which Rei Nation fills with the
+  persona ID. `0x333250` fills the record for local and remote players from
+  the same FESL player object that supplies the name. For a remote player,
+  that object can only hold what Theater sent, and both consoles must build
+  the same ID. Peers also exchange the value in match sync (`SENDING: palyer
+  %i aUserId`).
+- Synthetic: when the host approves a join, Theater admits a demangler pair
+  between the new player and each other member, including the host before its
+  own seat is approved. A player's pairs end when it leaves, and all of them end
+  when the game closes. Games larger than the retail eight players get no new
+  pairs. Open: whether voice connects host to guest only or between every
+  pair; Rei Nation admits every pair.
+- Relay assessment: voice has no relay or forced route. The GoldenEye match
+  relay does not carry the voice port, and the demangler only introduces
+  endpoints. Static: when the lookup fails, `0x1fde70` connects voice to the
+  player's normal address instead, so voice between two strict NATs is
+  expected to stay silent while the match plays on. Voice over the Internet is
+  untested. Pending: a two-console test on different networks, once direct and
+  once with unsolicited UDP 6000 blocked on one side.

@@ -64,8 +64,8 @@ def main():
         inviter = personas[row["requester_id"]]["name"]
         accepted = "true" if row["accepted"] else "false"
         print(
-            "INSERT INTO eanation.buddies(title,a,b,inviter,accepted) VALUES "
-            f"('tsfp',{sql_text(a)},{sql_text(b)},{sql_text(inviter)},{accepted});",
+            "INSERT INTO eanation.buddies(a,b,inviter,accepted) VALUES "
+            f"({sql_text(a)},{sql_text(b)},{sql_text(inviter)},{accepted});",
             file=out,
         )
 

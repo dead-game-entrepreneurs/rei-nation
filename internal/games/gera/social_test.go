@@ -13,10 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/fesl"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 )
 
 // memSocial is an in-memory stand-in for the PostgreSQL social rules the adapter
@@ -72,7 +75,7 @@ func (s *memSocial) SearchPersonas(_ context.Context, prefix string, limit int) 
 	return out[:min(len(out), limit)], nil
 }
 
-func (s *memSocial) Friends(ctx context.Context, _ string, name string) ([]storage.Friend, error) {
+func (s *memSocial) Friends(ctx context.Context, name string) ([]storage.Friend, error) {
 	s.smu.Lock()
 	defer s.smu.Unlock()
 	var out []storage.Friend
@@ -96,7 +99,28 @@ func (s *memSocial) Friends(ctx context.Context, _ string, name string) ([]stora
 	return out, nil
 }
 
-func (s *memSocial) RequestFriend(_ context.Context, _, self, other string) (storage.FriendState, error) {
+func (s *memSocial) AcceptedFriends(ctx context.Context, name string) ([]storage.Persona, error) {
+	friends, _ := s.Friends(ctx, name)
+	var out []storage.Persona
+	for _, f := range friends {
+		if f.State == storage.FriendAccepted {
+			out = append(out, storage.Persona{ID: f.ID, Name: f.Name})
+		}
+	}
+	return out, nil
+}
+
+func (s *memSocial) FriendState(ctx context.Context, self, other string) (storage.FriendState, error) {
+	friends, _ := s.Friends(ctx, self)
+	for _, f := range friends {
+		if f.Name == other {
+			return f.State, nil
+		}
+	}
+	return 0, nil
+}
+
+func (s *memSocial) RequestFriend(_ context.Context, self, other string) (storage.FriendState, error) {
 	s.smu.Lock()
 	defer s.smu.Unlock()
 	f := s.friends[pair(self, other)]
@@ -113,7 +137,7 @@ func (s *memSocial) RequestFriend(_ context.Context, _, self, other string) (sto
 	return storage.FriendAccepted, nil
 }
 
-func (s *memSocial) AnswerFriend(_ context.Context, _, self, requester string, accept bool) (bool, error) {
+func (s *memSocial) AnswerFriend(_ context.Context, self, requester string, accept bool) (bool, error) {
 	s.smu.Lock()
 	defer s.smu.Unlock()
 	k := pair(self, requester)
@@ -129,7 +153,7 @@ func (s *memSocial) AnswerFriend(_ context.Context, _, self, requester string, a
 	return true, nil
 }
 
-func (s *memSocial) ChangeBuddy(_ context.Context, _, self, other, op string) (bool, error) {
+func (s *memSocial) ChangeBuddy(_ context.Context, self, other, op string) (bool, error) {
 	s.smu.Lock()
 	defer s.smu.Unlock()
 	k := pair(self, other)
@@ -267,7 +291,7 @@ func (s *memSocial) TopStats(_ context.Context, _, key string, first, count int,
 func newSocialServer(t *testing.T) (*server, *memSocial) {
 	t.Helper()
 	store := newMemSocial()
-	opts := game.Options{PublicIP: netip.MustParseAddr("192.0.2.10"),
+	opts := title.Env{PublicIP: netip.MustParseAddr("192.0.2.10"),
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Store: store}
 	return Definition(false).New(opts).(*server), store
 }
@@ -283,9 +307,7 @@ type msgClient struct {
 func dialMessenger(t *testing.T, addr, key string) *msgClient {
 	t.Helper()
 	conn, err := net.Dial("tcp4", addr)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	c := &msgClient{t: t, conn: conn, in: make(chan fesl.Message, 64)}
 	go func() {
 		for {
@@ -298,9 +320,7 @@ func dialMessenger(t *testing.T, addr, key string) *msgClient {
 		}
 	}()
 	t.Cleanup(func() { conn.Close() })
-	if m := c.call("AUTH", fesl.Field{Key: "lkey", Value: key}); m.Code != msgOK {
-		t.Fatalf("AUTH code %#x", m.Code)
-	}
+	require.Equal(t, msgOK, c.call("AUTH", fesl.Field{Key: "lkey", Value: key}).Code, "AUTH code")
 	return c
 }
 
@@ -308,9 +328,7 @@ func (c *msgClient) send(kind string, fields ...fesl.Field) {
 	c.t.Helper()
 	c.id++
 	fields = append([]fesl.Field{{Key: "ID", Value: strconv.Itoa(c.id)}}, fields...)
-	if err := fesl.Packet(kind, 0, fields...).Write(c.conn); err != nil {
-		c.t.Fatal(err)
-	}
+	require.NoError(c.t, fesl.Packet(kind, 0, fields...).Write(c.conn))
 }
 
 // next returns the next frame of the given kind, skipping nothing: frames
@@ -319,15 +337,11 @@ func (c *msgClient) next(kind string) fesl.Message {
 	c.t.Helper()
 	select {
 	case m, ok := <-c.in:
-		if !ok {
-			c.t.Fatalf("connection closed waiting for %s", kind)
-		}
-		if m.Service != kind {
-			c.t.Fatalf("got %s %v, want %s", m.Service, m.Fields(), kind)
-		}
+		require.True(c.t, ok, "connection closed waiting for %s", kind)
+		require.Equal(c.t, kind, m.Service, "got %s %v", m.Service, m.Fields())
 		return m
 	case <-time.After(3 * time.Second):
-		c.t.Fatalf("timed out waiting for %s", kind)
+		require.FailNow(c.t, "timed out", "waiting for %s", kind)
 	}
 	return fesl.Message{}
 }
@@ -342,33 +356,28 @@ func (c *msgClient) quiet() {
 	c.t.Helper()
 	select {
 	case m := <-c.in:
-		c.t.Fatalf("unexpected %s %v", m.Service, m.Fields())
+		require.FailNow(c.t, "unexpected frame", "%s %v", m.Service, m.Fields())
 	case <-time.After(100 * time.Millisecond):
 	}
 }
 
 func expectField(t *testing.T, m fesl.Message, key, want string) {
 	t.Helper()
-	if got, _ := m.Get(key); got != want {
-		t.Fatalf("%s %s = %q, want %q", m.Service, key, got, want)
-	}
+	got, _ := m.Get(key)
+	require.Equal(t, want, got, "%s %s", m.Service, key)
 }
 
 func TestMessengerFriends(t *testing.T) {
 	s, store := newSocialServer(t)
 	ctx := context.Background()
 	for _, name := range []string{"Bond", "Goldfinger"} {
-		if err := store.CreatePersona(ctx, 1, name); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, store.CreatePersona(ctx, 1, name))
 	}
 	bond, _, _ := store.PersonaByName(ctx, "Bond")
 	gold, _, _ := store.PersonaByName(ctx, "Goldfinger")
 
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	sctx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- aries.ServeWithOptions(sctx, ln, s.messenger, aries.ServeOptions{IdleTimeout: noIdle}) }()
@@ -447,9 +456,7 @@ func TestMessengerFriends(t *testing.T) {
 	expectField(t, a.call("RGET", fesl.Field{Key: "PEND", Value: "Y"}), "SIZE", "0")
 
 	// Unknown users are refused.
-	if m := a.call("RADM", fesl.Field{Key: "USER", Value: "Nobody"}); m.Code != msgUser {
-		t.Fatalf("RADM unknown code %#x", m.Code)
-	}
+	require.Equal(t, msgUser, a.call("RADM", fesl.Field{Key: "USER", Value: "Nobody"}).Code, "RADM unknown code")
 	a.quiet()
 	b.quiet()
 }
@@ -458,19 +465,15 @@ func TestMessengerOfflineMessageAndPresence(t *testing.T) {
 	s, store := newSocialServer(t)
 	ctx := context.Background()
 	for _, name := range []string{"Bond", "Oddjob"} {
-		if err := store.CreatePersona(ctx, 1, name); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, store.CreatePersona(ctx, 1, name))
 	}
-	store.RequestFriend(ctx, gameKey, "Bond", "Oddjob")
-	store.RequestFriend(ctx, gameKey, "Oddjob", "Bond")
+	store.RequestFriend(ctx, "Bond", "Oddjob")
+	store.RequestFriend(ctx, "Oddjob", "Bond")
 	bond, _, _ := store.PersonaByName(ctx, "Bond")
 	odd, _, _ := store.PersonaByName(ctx, "Oddjob")
 
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	sctx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- aries.ServeWithOptions(sctx, ln, s.messenger, aries.ServeOptions{IdleTimeout: noIdle}) }()
@@ -479,9 +482,8 @@ func TestMessengerOfflineMessageAndPresence(t *testing.T) {
 	a := dialMessenger(t, ln.Addr().String(), s.issueKey(identity{accountID: 1, personaID: bond.ID, personaName: bond.Name}))
 	a.call("PSET", fesl.Field{Key: "SHOW", Value: "CHAT"})
 	expectField(t, a.call("SEND", fesl.Field{Key: "USER", Value: "Oddjob"}, fesl.Field{Key: "BODY", Value: "later"}), "ERRS", "0")
-	if mail, _ := store.Mailbox(ctx, gameKey, "Oddjob"); len(mail) != 1 {
-		t.Fatal("offline message not queued")
-	}
+	mail, _ := store.Mailbox(ctx, gameKey, "Oddjob")
+	require.Len(t, mail, 1, "offline message not queued")
 
 	// The message waits for the recipient's first PSET.
 	b := dialMessenger(t, ln.Addr().String(), s.issueKey(identity{accountID: 1, personaID: odd.ID, personaName: odd.Name}))
@@ -502,9 +504,7 @@ func TestRankStats(t *testing.T) {
 	s, store := newSocialServer(t)
 	ctx := context.Background()
 	for _, name := range []string{"Bond", "Xenia"} {
-		if err := store.CreatePersona(ctx, 1, name); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, store.CreatePersona(ctx, 1, name))
 	}
 	bond, _, _ := store.PersonaByName(ctx, "Bond")
 	xenia, _, _ := store.PersonaByName(ctx, "Xenia")
@@ -515,17 +515,12 @@ func TestRankStats(t *testing.T) {
 	call := func(txn string, fields ...fesl.Field) fesl.Message {
 		t.Helper()
 		seq++
-		if err := fesl.Encode("rank", seq, txn, fields...).Write(conn); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, fesl.Encode("rank", seq, txn, fields...).Write(conn))
 		f, err := aries.Read(conn)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		m := fesl.Decode(f)
-		if code, ok := m.Get("errorCode"); ok {
-			t.Fatalf("%s errorCode %s", txn, code)
-		}
+		code, ok := m.Get("errorCode")
+		require.False(t, ok, "%s errorCode %s", txn, code)
 		return m
 	}
 	// GetSessionId creates the connection's session; sign it in as Bond
@@ -604,17 +599,11 @@ func TestRankStats(t *testing.T) {
 // waitMailboxEmpty polls because the server acknowledges mail after the write completes.
 func waitMailboxEmpty(t *testing.T, store *memSocial, name string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		mail, err := store.Mailbox(t.Context(), gameKey, name)
-		if err == nil && len(mail) == 0 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("delivered mail still queued: %d (err %v)", len(mail), err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		assert.NoError(c, err)
+		assert.Empty(c, mail, "delivered mail still queued")
+	}, 5*time.Second, 10*time.Millisecond)
 }
 
 // startMessengerPair serves the messenger with Bond and Oddjob as accepted friends.
@@ -623,18 +612,14 @@ func startMessengerPair(t *testing.T) (s *server, addr string, bond, odd storage
 	s, store := newSocialServer(t)
 	ctx := t.Context()
 	for _, name := range []string{"Bond", "Oddjob"} {
-		if err := store.CreatePersona(ctx, 1, name); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, store.CreatePersona(ctx, 1, name))
 	}
-	store.RequestFriend(ctx, gameKey, "Bond", "Oddjob")
-	store.RequestFriend(ctx, gameKey, "Oddjob", "Bond")
+	store.RequestFriend(ctx, "Bond", "Oddjob")
+	store.RequestFriend(ctx, "Oddjob", "Bond")
 	bond, _, _ = store.PersonaByName(ctx, "Bond")
 	odd, _, _ = store.PersonaByName(ctx, "Oddjob")
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	sctx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- aries.ServeWithOptions(sctx, ln, s.messenger, aries.ServeOptions{IdleTimeout: noIdle}) }()
@@ -677,16 +662,12 @@ func TestMessengerPersonaSwitchWaitsForPSET(t *testing.T) {
 
 	// The same connection signs in as Oddjob; it gets no pushes before its own PSET.
 	oddKey := s.issueKey(identity{accountID: 1, personaID: odd.ID, personaName: odd.Name})
-	if m := a.call("AUTH", fesl.Field{Key: "lkey", Value: oddKey}); m.Code != msgOK {
-		t.Fatalf("AUTH code %#x", m.Code)
-	}
+	require.Equal(t, msgOK, a.call("AUTH", fesl.Field{Key: "lkey", Value: oddKey}).Code, "AUTH code")
 	s.messenger.mu.Lock()
 	var ready bool
 	for _, p := range s.messenger.sessions {
 		ready = ready || p.ready
 	}
 	s.messenger.mu.Unlock()
-	if ready {
-		t.Fatal("switched persona kept the previous persona's ready state")
-	}
+	require.False(t, ready, "switched persona kept the previous persona's ready state")
 }

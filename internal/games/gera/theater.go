@@ -106,8 +106,9 @@ type gamePlayer struct {
 	attrs   map[string]string
 
 	approvedAt time.Time
-	relayMode  string // "", "fallback" or "relay"
-	relayed    bool   // the host was given this player's relay address
+	relayMode  string                 // "", "fallback" or "relay"
+	relayed    bool                   // the host was given this player's relay address
+	voice      map[*gamePlayer]func() // demangler pairs by other member; see voice.go
 	// opening delivers the fallback room (or nil) once the joiner is in it.
 	opening chan *relay.Room
 }
@@ -160,6 +161,7 @@ func (h *theater) leaveGame(g *hostedGame, c *aries.Client) []kick {
 		if p.writer == c {
 			h.noteFailedJoin(g, pid, p)
 			h.releaseRelay(g, pid)
+			releaseVoice(p)
 			delete(g.players, pid)
 			if c != g.owner {
 				out = append(out, kick{host: g.owner, gid: g.gid, pid: pid})
@@ -210,6 +212,9 @@ func (h *theater) closeGame(g *hostedGame) []removal {
 	if g.relayRoom != nil {
 		go h.srv.relays.CloseRoom(g.relayRoom)
 		g.relayRoom = nil
+	}
+	for _, p := range g.players {
+		releaseVoice(p)
 	}
 	var out []removal
 	seen := map[*aries.Client]bool{g.owner: true}
@@ -656,10 +661,11 @@ func (h *theater) joinResponse(c *aries.Client, m fesl.Message, tid string) {
 		h.releaseRelay(g, pid)
 		opening = nil
 	}
+	var voice voiceNote
 	if approved {
 		pending.approvedAt = time.Now()
 		pending.entered = false
-		g.players[pid] = pending
+		voice = h.seat(g, pid, pending)
 		if g.host.personaID != 0 && pending.uid != 0 && pending.uid != g.host.personaID {
 			if h.guests == nil {
 				h.guests = make(map[int64]map[int64]time.Time)
@@ -689,6 +695,7 @@ func (h *theater) joinResponse(c *aries.Client, m fesl.Message, tid string) {
 		// A fallback approval waits briefly for the joiner to be in the room,
 		// then offers the host's relay port as the alternate address.
 		go func() {
+			defer voice.log(h, gid) // runs after the answer and the unlock below
 			var room *relay.Room
 			select {
 			case room = <-opening:
@@ -715,6 +722,7 @@ func (h *theater) joinResponse(c *aries.Client, m fesl.Message, tid string) {
 		return
 	}
 	h.sendJoinAnswer(c, joiner, self, lid, gid, pid, ticket, reason, primary, alternate, approved)
+	voice.log(h, gid) // after the answer, so a slow log cannot delay it
 }
 
 // sendJoinAnswer sends EGEG to the joiner; the host's own self-join gets it
@@ -760,6 +768,9 @@ func (h *theater) playerLeft(c *aries.Client, m fesl.Message, tid string) {
 	for _, g := range h.games {
 		if g.owner == c {
 			h.releaseRelay(g, pid)
+			if p := g.players[pid]; p != nil {
+				releaseVoice(p)
+			}
 			delete(g.players, pid)
 			delete(g.pending, pid)
 		}

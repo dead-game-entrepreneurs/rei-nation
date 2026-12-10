@@ -7,8 +7,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const tsfpTitle = "tsfp"
-
 type TSFPBuddy struct {
 	Persona
 	State string
@@ -19,6 +17,7 @@ type TSFPSocialStore interface {
 	TSFPPersona(context.Context, string) (Persona, bool, error)
 	TSFPSearch(context.Context, string, int) ([]Persona, error)
 	TSFPRoster(context.Context, string) ([]TSFPBuddy, error)
+	FriendState(context.Context, string, string) (FriendState, error)
 	TSFPFriendship(context.Context, string, string, string) (previous, current string, err error)
 }
 
@@ -43,9 +42,9 @@ func (p *Postgres) TSFPSearch(ctx context.Context, pattern string, limit int) ([
 
 func (p *Postgres) TSFPRoster(ctx context.Context, self string) ([]TSFPBuddy, error) {
 	rows, err := p.pool.Query(ctx, `SELECT p.id,p.name,CASE
-		WHEN b.accepted THEN 'S' WHEN b.inviter=$2 THEN 'T' ELSE 'R' END
-		FROM eanation.buddies b JOIN eanation.personas p ON p.name=CASE WHEN b.a=$2 THEN b.b ELSE b.a END
-		WHERE b.title=$1 AND (b.a=$2 OR b.b=$2) AND p.deleted_at IS NULL ORDER BY lower(p.name) LIMIT 100`, tsfpTitle, self)
+		WHEN b.accepted THEN 'S' WHEN b.inviter=$1 THEN 'T' ELSE 'R' END
+		FROM eanation.buddies b JOIN eanation.personas p ON p.name=CASE WHEN b.a=$1 THEN b.b ELSE b.a END
+		WHERE (b.a=$1 OR b.b=$1) AND p.deleted_at IS NULL ORDER BY lower(p.name) LIMIT 100`, self)
 	if err != nil {
 		return nil, err
 	}
@@ -67,8 +66,8 @@ func (p *Postgres) TSFPFriendship(ctx context.Context, self, other, operation st
 		}
 		var inviter string
 		var accepted bool
-		err := tx.QueryRow(ctx, "SELECT inviter,accepted FROM eanation.buddies WHERE title=$1 AND a=$2 AND b=$3",
-			tsfpTitle, a, b).Scan(&inviter, &accepted)
+		err := tx.QueryRow(ctx, "SELECT inviter,accepted FROM eanation.buddies WHERE a=$1 AND b=$2",
+			a, b).Scan(&inviter, &accepted)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			err = nil
@@ -84,25 +83,30 @@ func (p *Postgres) TSFPFriendship(ctx context.Context, self, other, operation st
 		current = previous
 		switch {
 		case operation == "request" && previous == "":
-			allowed, err := contact(ctx, tx, tsfpTitle, self, other)
+			allowed, err := contact(ctx, tx, self, other)
 			if !allowed || err != nil {
 				return err
 			}
-			result, err := tx.Exec(ctx, `INSERT INTO eanation.buddies(title,a,b,inviter)
-				SELECT $1,$2,$3,$4 WHERE NOT EXISTS (
-				SELECT 1 FROM (SELECT count(*) n FROM eanation.buddies WHERE title=$1 AND (a=$2 OR b=$2)
-				UNION ALL SELECT count(*) FROM eanation.buddies WHERE title=$1 AND (a=$3 OR b=$3)) counts WHERE n>=100)`,
-				tsfpTitle, a, b, self)
+			result, err := tx.Exec(ctx, `INSERT INTO eanation.buddies(a,b,inviter)
+				SELECT $1,$2,$3 WHERE NOT EXISTS (
+				SELECT 1 FROM (SELECT count(*) n FROM eanation.buddies WHERE a=$1 OR b=$1
+				UNION ALL SELECT count(*) FROM eanation.buddies WHERE a=$2 OR b=$2) counts WHERE n>=100)`,
+				a, b, self)
 			if err == nil && result.RowsAffected() == 1 {
 				current = "T"
 			}
 			return err
 		case previous == "R" && (operation == "accept" || operation == "request"):
-			_, err = tx.Exec(ctx, "UPDATE eanation.buddies SET accepted=true WHERE title=$1 AND a=$2 AND b=$3", tsfpTitle, a, b)
+			_, err = tx.Exec(ctx, "UPDATE eanation.buddies SET accepted=true WHERE a=$1 AND b=$2", a, b)
 			current = "S"
 		case previous != "" && (operation == "remove" || operation == "decline" && previous == "R"):
-			_, err = tx.Exec(ctx, "DELETE FROM eanation.buddies WHERE title=$1 AND a=$2 AND b=$3", tsfpTitle, a, b)
+			_, err = tx.Exec(ctx, "DELETE FROM eanation.buddies WHERE a=$1 AND b=$2", a, b)
 			current = ""
+			if err == nil {
+				// As in ChangeBuddy: a removed pair's unread add notice is stale.
+				_, err = tx.Exec(ctx, `DELETE FROM eanation.mailbox WHERE kind=$3 AND
+					((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1))`, a, b, BuddyAddedMail)
+			}
 		}
 		return err
 	})

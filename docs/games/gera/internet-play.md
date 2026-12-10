@@ -171,10 +171,12 @@ router to hairpin, while both sending out to a relay needs no hairpin.
 
 Each player needs:
 
-- **DNS:** point `gera.en_US.fesl.ea.com` and `gera.fesl.ea.com` at the
-  server's public address. A real PS2 needs a DNS server with both entries,
-  for example [`configs/gera.dns.yaml`](../../../configs/gera.dns.yaml). In
-  PCSX2's internal DNS hosts list, add **only** `gera.fesl.ea.com`. PCSX2
+- **DNS:** point `gera.en_US.fesl.ea.com`, `gera.fesl.ea.com` and, for voice
+  chat, `demangler.ea.com` at the server's public address. A real PS2 needs a
+  DNS server with all three entries, for example
+  [`configs/gera.dns.yaml`](../../../configs/gera.dns.yaml). In PCSX2's
+  internal DNS hosts list, add `gera.fesl.ea.com` and `demangler.ea.com`, but
+  **not** the locale name. PCSX2
   matches names in lowercase, and with a `gera.en_us.fesl.ea.com` entry it
   answers, yet the game asks four more times over about 15 seconds before
   falling back to `gera.fesl.ea.com` (seen in PCSX2's log on 2026-11-26;
@@ -209,10 +211,11 @@ Treat this as a test service.
 ## Known gaps
 
 - The relay has been tested only on loopback, not with consoles.
-- Voice chat uses ProtoMangle at `demangler.ea.com` on port 3658 (feature
-  `gera-ps2-2004`), which this title does not serve yet. Gameplay does not
-  depend on it. NASCAR 04's demangler uses the same port, so the two titles
-  cannot both serve it from one process as things stand.
+- Voice chat introduces players through the shared ProtoMangle demangler on
+  TCP and UDP 3658 (see [Voice chat](online-map.md#voice-chat)). It has
+  synthetic tests only. A miss logs `demangler lookup missed` with the
+  session ID the console asked for, which shows whether the user ID
+  derivation is right. Gameplay does not depend on it.
 - Stats, leaderboards and buddy lists are stored but have only synthetic
   tests so far. Players report their own stats, so leaderboards can be
   faked by a modified client. The account screen (`acct GetAccount` and

@@ -5,4 +5,6 @@
   names:
     - gera.en_US.fesl.ea.com
     - gera.fesl.ea.com
+    # Voice chat's ProtoMangle lookup, shared by every title on this server.
+    - demangler.ea.com
   answer: "192.0.2.10"

@@ -14,11 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/connectivity"
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
+	"github.com/stretchr/testify/require"
+
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/gera/relay"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/fesl"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/service"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 )
 
 // TestTheaterRelayedJoin forces a loopback relay join and checks that each side
@@ -32,35 +34,27 @@ func TestTheaterRelayedJoin(t *testing.T) {
 	}
 	dir := t.TempDir()
 	token, err := relay.Setup(dir, "test", netip.MustParseAddr("127.0.0.1"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	// A loopback public IP keeps observed loopback endpoints as they are.
-	s := Definition(true).New(game.Options{PublicIP: netip.MustParseAddr("127.0.0.1"), Log: quiet,
+	s := Definition(true).New(title.Env{PublicIP: netip.MustParseAddr("127.0.0.1"), Log: quiet,
 		Store: newMemStore(), RelayDir: dir, RelayForce: []string{"*"}}).(*server)
-	if s.relays == nil {
-		t.Fatal("relay hub not loaded")
-	}
+	require.NotNil(t, s.relays, "relay hub not loaded")
 	cert, err := os.ReadFile(filepath.Join(dir, relay.CertFile))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	control, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		control.Close()
-		t.Fatal(err)
 	}
+	require.NoError(t, err)
 	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		control.Close()
 		ln.Close()
-		t.Fatal(err)
 	}
+	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	t.Cleanup(func() {
@@ -75,28 +69,18 @@ func TestTheaterRelayedJoin(t *testing.T) {
 	})
 	wg.Go(func() { aries.ServeWithOptions(ctx, ln, s.theater, aries.ServeOptions{IdleTimeout: time.Minute}) })
 	wg.Go(func() {
-		connectivity.ServeUDP(ctx, udp, func(from netip.AddrPort, data []byte) { s.theater.handleEcho(udp, from, data) })
+		service.ServeUDP(ctx, udp, func(from netip.AddrPort, data []byte) { s.theater.handleEcho(udp, from, data) })
 	})
 	theaterUDP := udp.LocalAddr().(*net.UDPAddr).AddrPort()
 
-	deadline := time.Now().Add(5 * time.Second)
-	for !s.relays.Available() {
-		if time.Now().After(deadline) {
-			t.Fatal("relay node did not connect")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	require.Eventually(t, s.relays.Available, 5*time.Second, 20*time.Millisecond, "relay node did not connect")
 
 	// The consoles' game sockets.
 	hostUDP, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() { hostUDP.Close() })
 	joinUDP, err := net.ListenUDP("udp4", &net.UDPAddr{IP: joinerIP})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() { joinUDP.Close() })
 	echo := func(c *net.UDPConn, fields ...fesl.Field) {
 		t.Helper()
@@ -105,9 +89,8 @@ func TestTheaterRelayedJoin(t *testing.T) {
 		c.WriteToUDPAddrPort(b.Bytes(), theaterUDP)
 		c.SetReadDeadline(time.Now().Add(3 * time.Second))
 		buf := make([]byte, 512)
-		if _, _, err := c.ReadFromUDPAddrPort(buf); err != nil {
-			t.Fatal(err)
-		}
+		_, _, err := c.ReadFromUDPAddrPort(buf)
+		require.NoError(t, err)
 	}
 
 	host := dialTheater(t, s, ln.Addr().String(), s.issueKey(identity{accountID: 1, personaID: 10, personaName: "Host"}))
@@ -120,9 +103,7 @@ func TestTheaterRelayedJoin(t *testing.T) {
 
 	d := net.Dialer{LocalAddr: &net.TCPAddr{IP: joinerIP}}
 	jc, err := d.Dial("tcp4", ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	jc.SetDeadline(time.Now().Add(10 * time.Second))
 	joiner := &theaterClient{t: t, conn: jc}
 	defer jc.Close()
@@ -134,37 +115,26 @@ func TestTheaterRelayedJoin(t *testing.T) {
 
 	host.conn.SetDeadline(time.Now().Add(10 * time.Second))
 	joiner.send("EGAM", field("tid", "5"), field("gid", gid), field("lid", "1"), field("port", "18040"))
-	if m := joiner.read(); m.Service != "EGAM" || m.Code != msgOK {
-		t.Fatalf("EGAM = %s %#x", m.Service, m.Code)
-	}
+	egam := joiner.read()
+	require.Equal(t, "EGAM", egam.Service)
+	require.Equal(t, msgOK, egam.Code, "EGAM code")
 	egrq := host.read()
-	if egrq.Service != "EGRQ" {
-		t.Fatalf("host got %s, want EGRQ", egrq.Service)
-	}
+	require.Equal(t, "EGRQ", egrq.Service, "host reply")
 	joinerAt := relayAddr(t, egrq, "IP", "PORT")
 	pid, _ := egrq.Get("PID")
 	host.send("EGRS", field("tid", "6"), field("pid", pid), field("allowed", "1"))
 	host.read()
 	egeg := joiner.read()
-	if egeg.Service != "EGEG" {
-		t.Fatalf("joiner got %s, want EGEG", egeg.Service)
-	}
+	require.Equal(t, "EGEG", egeg.Service, "joiner reply")
 	hostAt := relayAddr(t, egeg, "I", "P")
-	if v, _ := egeg.Get("INT-IP"); v != "0.0.0.0" {
-		t.Fatalf("EGEG INT-IP = %q, want 0.0.0.0", v)
-	}
+	expectField(t, egeg, "INT-IP", "0.0.0.0")
 
 	// The joiner sends to the host's relay port; the host hears it from the
 	// joiner's relay port, the address it was given in EGRQ.
 	joinUDP.WriteToUDPAddrPort([]byte("hello host"), hostAt)
-	from := receive(t, hostUDP, "hello host")
-	if from != joinerAt {
-		t.Fatalf("host heard the joiner from %v, want %v", from, joinerAt)
-	}
+	require.Equal(t, joinerAt, receive(t, hostUDP, "hello host"), "host heard the joiner from the wrong address")
 	hostUDP.WriteToUDPAddrPort([]byte("hello guest"), joinerAt)
-	if from := receive(t, joinUDP, "hello guest"); from != hostAt {
-		t.Fatalf("joiner heard the host from %v, want %v", from, hostAt)
-	}
+	require.Equal(t, hostAt, receive(t, joinUDP, "hello guest"), "joiner heard the host from the wrong address")
 }
 
 func relayAddr(t *testing.T, m fesl.Message, ipKey, portKey string) netip.AddrPort {
@@ -172,9 +142,8 @@ func relayAddr(t *testing.T, m fesl.Message, ipKey, portKey string) netip.AddrPo
 	ip, _ := m.Get(ipKey)
 	port, _ := m.Get(portKey)
 	p, err := strconv.Atoi(port)
-	if ip != "127.0.0.1" || err != nil || p < 45000 || p > 45999 {
-		t.Fatalf("%s %s=%s %s=%s, want a relay address", m.Service, ipKey, ip, portKey, port)
-	}
+	require.True(t, ip == "127.0.0.1" && err == nil && p >= 45000 && p <= 45999,
+		"%s %s=%s %s=%s, want a relay address", m.Service, ipKey, ip, portKey, port)
 	return netip.AddrPortFrom(netip.MustParseAddr(ip), uint16(p))
 }
 
@@ -185,9 +154,7 @@ func receive(t *testing.T, c *net.UDPConn, payload string) netip.AddrPort {
 	c.SetReadDeadline(time.Now().Add(3 * time.Second))
 	for {
 		n, from, err := c.ReadFromUDPAddrPort(buf)
-		if err != nil {
-			t.Fatalf("waiting for %q: %v", payload, err)
-		}
+		require.NoError(t, err, "waiting for %q", payload)
 		if string(buf[:n]) == payload {
 			return from
 		}

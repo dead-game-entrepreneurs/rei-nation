@@ -59,11 +59,16 @@ The client owns race simulation. The server handles accounts, rooms, Messenger, 
 | Direct play on a LAN | 🧪 ready for a two-console test |
 | Internet play and the optional UDP relay | 🧪 awaiting WAN and NAT-compatibility tests |
 
-The TSFP adapter uses the retail client's SSLv2 transport, keeps title-specific
-wire behavior under `internal/games/tsfp`, and shares accounts, social storage,
-mail and PostgreSQL infrastructure with the other adapters. See the
+The TSFP adapter uses the retail client's SSLv2 transport and keeps
+title-specific wire behavior under `internal/games/tsfp`. See the
 [TSFP operator guide](docs/games/tsfp/online-map.md) for its service flow and
 remaining validation work.
+
+**One account works in every game.** Accounts, personas, friends, blocks and
+Messenger presence are shared: a friend added in GoldenEye is on your NASCAR
+and TSFP buddy lists, and shows as online while playing another title.
+Statistics, rankings, maps and Messenger mail stay with the game they belong
+to. See [shared accounts](docs/architecture.md#shared-accounts).
 
 ## How it fits together
 
@@ -90,11 +95,12 @@ address=/ps2nascar04.ea.com/192.0.2.10
 
 Replace `192.0.2.10` with your server address. The line above is for dnsmasq. Use [configs/nascar04.dns.yaml](configs/nascar04.dns.yaml) for revive-dns.
 
-For GoldenEye: Rogue Agent, add `gera` to `REI_NATION_GAMES` and point both FESL names at the server. Use [configs/gera.dns.yaml](configs/gera.dns.yaml) for revive-dns.
+For GoldenEye: Rogue Agent, add `gera` to `REI_NATION_GAMES` and point both FESL names at the server. Voice chat also looks up `demangler.ea.com`. Use [configs/gera.dns.yaml](configs/gera.dns.yaml) for revive-dns.
 
 ```text
 address=/gera.en_US.fesl.ea.com/192.0.2.10
 address=/gera.fesl.ea.com/192.0.2.10
+address=/demangler.ea.com/192.0.2.10
 ```
 
 Configure the PS2 network profile or PCSX2 to use your resolver and keep DNAS routing configured separately.
@@ -128,8 +134,8 @@ Allow these ports for the features you use.
 | --- | --- |
 | TCP 10600 | Aries directory and lobby |
 | TCP 5000 | EA Messenger |
-| UDP 3658, 3659, 9999 | Peer relay |
-| TCP 3658 | ProtoMangle HTTP helper for compatible clients. This NASCAR race path does not use it. |
+| TCP and UDP 3658 | Shared [ProtoMangle demangler](docs/services/demangler.md) for GoldenEye voice chat. It opens at startup whenever NASCAR or GoldenEye is selected, and startup fails if another process holds either socket. NASCAR's race relay also receives guest traffic on UDP 3658. |
+| UDP 3659, 9999 | NASCAR peer relay |
 | TCP 18070 | TSFP FESL |
 | TCP and UDP 18071 | TSFP Theater and endpoint discovery |
 | TCP 18072 | TSFP Messenger |
@@ -197,6 +203,18 @@ If the game's fast sign-in restores the lobby but Messenger still errors, sign o
 
 To enable **Forgot Account Name** and **Forgot Password**, configure `REI_NATION_SMTP_ADDR` and `REI_NATION_SMTP_FROM`. The mail server must support STARTTLS. Set `REI_NATION_SMTP_USER` and `REI_NATION_SMTP_PASSWORD` if it requires authentication. A recovery password expires after 30 minutes or becomes the account password on first use. Players can then choose another password with **Edit Account**.
 
+### Upgrading
+
+The server migrates its database at startup, and an upgraded database cannot
+go back to an older release. Stop the server and take a backup before
+upgrading; to roll back, restore the backup before starting the older
+release. See [migrations](docs/architecture.md#migrations).
+
+```sh
+docker compose stop rei-nation
+docker compose exec -T postgres pg_dump -U eanation -Fc eanation > rei-nation-backup.dump
+```
+
 ### Migrating an original TSFP server
 
 The SQLite importer preserves account IDs, legacy passwords, personas,
@@ -223,15 +241,23 @@ its one-time importer is intentionally not part of the active server tooling.
 
 ## Development
 
-Use the Go version in [go.mod](go.mod). Run the same checks as GitHub Actions.
+`scripts/go` runs the Go version pinned in [go.mod](go.mod) in Docker, so no
+local Go install is needed. These are the checks GitHub Actions runs:
 
 ```sh
-go test -race ./...
-go vet ./...
-go build -o bin/rei-nation ./cmd/rei-nation
+scripts/go fmt ./...
+scripts/go vet ./...
+scripts/go mod tidy -diff
+scripts/test-postgres -race ./...
+scripts/go build -o bin/rei-nation ./cmd/rei-nation
+scripts/test-integration.sh
 ```
 
-Run `scripts/test-integration.sh` on Linux with Docker and OpenSSL to test NASCAR's deployed sockets and TSFP's PostgreSQL-backed service flows in a disposable Compose project. It binds the test stack to loopback. `REI_NATION_TEST_BIND`, `REI_NATION_TEST_PG_PORT`, and `REI_NATION_TEST_HEALTH_PORT` can move the test listeners if their defaults are already in use.
+`scripts/go test ./...` is a quick run that skips the PostgreSQL-backed
+tests. `scripts/test-postgres` starts a disposable PostgreSQL container and
+runs every test against it; pass `go test` arguments to narrow it.
+
+Run `scripts/test-integration.sh` on Linux with Docker, OpenSSL and a local install of the go.mod Go version with cgo (it runs the host's `go test -race`) to test NASCAR's deployed sockets and TSFP's PostgreSQL-backed service flows in a disposable Compose project. It binds the test stack to loopback. `REI_NATION_TEST_BIND`, `REI_NATION_TEST_PG_PORT`, and `REI_NATION_TEST_HEALTH_PORT` can move the test listeners if their defaults are already in use.
 
 Pushes to `main` deploy both the server and remote TSFP relay only after the
 verification and integration jobs pass. Deployment credentials live in the
@@ -239,7 +265,13 @@ protected `production` GitHub environment, never in the public repository.
 An organization administrator must approve each production job. The SSH key is
 also restricted on each host to the matching script under `deploy/`.
 
-Title adapters live under `internal/games`. `internal/protocol/aries` handles wire framing and TCP connections, `internal/connectivity` handles peer introduction, and `internal/storage` handles PostgreSQL persistence.
+Title adapters live under `internal/games/<key>` and compose the shared
+services under `internal/service` (the ProtoMangle demangler and Messenger
+presence). `internal/server` binds listeners and runs them,
+`internal/protocol` handles Aries, FESL and SSLv2, and `internal/storage`
+holds the PostgreSQL schema and queries. The [architecture](docs/architecture.md)
+and [service pages](docs/services/README.md) describe how they fit together,
+and [AGENTS.md](AGENTS.md) collects the contribution rules.
 
 ## Credits
 

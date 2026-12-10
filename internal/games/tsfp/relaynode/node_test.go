@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestMembersAcceptCurrentAndLegacyRemoveShapes(t *testing.T) {
@@ -16,55 +18,37 @@ func TestMembersAcceptCurrentAndLegacyRemoveShapes(t *testing.T) {
 		wire string
 		keys []string
 	}{
-		{`{"members":{"1":["203.0.114.1",3000]}}`, []string{"1"}},
+		{`{"members":{"1":["203.0.113.1",3000]}}`, []string{"1"}},
 		{`{"members":["1","2"]}`, []string{"1", "2"}},
 	} {
 		var request message
-		if err := json.Unmarshal([]byte(test.wire), &request); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, json.Unmarshal([]byte(test.wire), &request))
 		for _, key := range test.keys {
-			if _, ok := request.Members[key]; !ok {
-				t.Fatalf("%s did not contain member %q", test.wire, key)
-			}
+			require.Contains(t, request.Members, key, "%s did not contain member %q", test.wire, key)
 		}
 	}
 }
 
 func TestAllowedIPv4(t *testing.T) {
 	for _, address := range []string{"10.0.0.1", "100.64.0.1", "127.0.0.1", "192.0.2.1", "198.51.100.1"} {
-		if allowedIPv4(netip.MustParseAddr(address), false) {
-			t.Fatalf("accepted non-public address %s", address)
-		}
+		require.False(t, allowedIPv4(netip.MustParseAddr(address), false), "accepted non-public address %s", address)
 	}
-	if !allowedIPv4(netip.MustParseAddr("8.8.8.8"), false) {
-		t.Fatal("rejected public IPv4 address")
-	}
+	require.True(t, allowedIPv4(netip.MustParseAddr("8.8.8.8"), false), "rejected public IPv4 address")
 }
 
 func TestFailedRoomAddReleasesPorts(t *testing.T) {
 	node, err := New(Config{Bind: netip.MustParseAddr("127.0.0.31"), FirstPort: 23000, LastPort: 23000,
 		AllowPrivate: true, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	_, err = node.add("room", members{
 		"1": {"127.0.0.2", float64(3000)}, "2": {"127.0.0.3", float64(3000)},
 	})
-	if err == nil {
-		t.Fatal("two members unexpectedly fit on one relay port")
-	}
-	if len(node.rooms) != 0 {
-		t.Fatal("failed room was retained")
-	}
+	require.Error(t, err, "two members unexpectedly fit on one relay port")
+	require.Empty(t, node.rooms, "failed room was retained")
 	ports, err := node.add("fresh", members{"1": {"127.0.0.2", float64(3000)}})
-	if err != nil {
-		t.Fatalf("released port could not be reused: %v", err)
-	}
+	require.NoError(t, err, "released port could not be reused")
 	defer node.close("fresh")
-	if ports["1"] != 23000 {
-		t.Fatalf("reused port = %d, want 23000", ports["1"])
-	}
+	require.Equal(t, 23000, ports["1"], "reused port")
 }
 
 func TestRoomLimitAllowsExistingMemberUpdate(t *testing.T) {
@@ -73,34 +57,26 @@ func TestRoomLimitAllowsExistingMemberUpdate(t *testing.T) {
 	for i := range maxMembers {
 		initial[strconv.Itoa(i)] = []any{"127.0.0.2", float64(3000 + i)}
 	}
-	if _, err := node.add("room", initial); err != nil {
-		t.Fatal(err)
-	}
+	_, err := node.add("room", initial)
+	require.NoError(t, err)
 	defer node.close("room")
-	if _, err := node.add("room", members{"0": {"127.0.0.2", float64(4000)}}); err != nil {
-		t.Fatalf("existing member update at capacity failed: %v", err)
-	}
-	if _, err := node.add("room", members{"extra": {"127.0.0.3", float64(4001)}}); err == nil {
-		t.Fatal("seventeenth member was accepted")
-	}
+	_, err = node.add("room", members{"0": {"127.0.0.2", float64(4000)}})
+	require.NoError(t, err, "existing member update at capacity failed")
+	_, err = node.add("room", members{"extra": {"127.0.0.3", float64(4001)}})
+	require.Error(t, err, "seventeenth member was accepted")
 }
 
 func TestFailedBatchPreservesExistingEndpoint(t *testing.T) {
 	node := testNode(t, 23200, 23200)
 	original := netip.MustParseAddrPort("127.0.0.2:3000")
-	if _, err := node.add("room", members{"1": {original.Addr().String(), float64(original.Port())}}); err != nil {
-		t.Fatal(err)
-	}
+	_, err := node.add("room", members{"1": {original.Addr().String(), float64(original.Port())}})
+	require.NoError(t, err)
 	defer node.close("room")
-	_, err := node.add("room", members{
+	_, err = node.add("room", members{
 		"1": {"127.0.0.2", float64(4000)}, "2": {"127.0.0.3", float64(3000)},
 	})
-	if err == nil {
-		t.Fatal("batch unexpectedly fit on one relay port")
-	}
-	if got := node.rooms["room"].members["1"].endpoint; got != original {
-		t.Fatalf("existing endpoint changed to %s after rollback", got)
-	}
+	require.Error(t, err, "batch unexpectedly fit on one relay port")
+	require.Equal(t, original, node.rooms["room"].members["1"].endpoint, "existing endpoint changed after rollback")
 }
 
 func TestForwardRejectsUnregisteredSourcePort(t *testing.T) {
@@ -114,49 +90,35 @@ func TestForwardRejectsUnregisteredSourcePort(t *testing.T) {
 	ports, err := node.add("room", members{
 		"host": socketTarget(host), "guest": socketTarget(guest),
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer node.close("room")
 	target := netip.AddrPortFrom(node.bind, uint16(ports["guest"]))
-	if _, err := attacker.WriteToUDPAddrPort([]byte("unregistered"), target); err != nil {
-		t.Fatal(err)
-	}
-	if err := guest.SetReadDeadline(time.Now().Add(150 * time.Millisecond)); err != nil {
-		t.Fatal(err)
-	}
+	_, err = attacker.WriteToUDPAddrPort([]byte("unregistered"), target)
+	require.NoError(t, err)
+	require.NoError(t, guest.SetReadDeadline(time.Now().Add(150*time.Millisecond)))
 	var data [32]byte
-	if _, _, err := guest.ReadFromUDPAddrPort(data[:]); err == nil {
-		t.Fatal("forwarded a datagram from an unregistered source port")
-	}
-	if _, err := host.WriteToUDPAddrPort([]byte("registered"), target); err != nil {
-		t.Fatal(err)
-	}
-	if err := guest.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	_, _, err = guest.ReadFromUDPAddrPort(data[:])
+	require.Error(t, err, "forwarded a datagram from an unregistered source port")
+	_, err = host.WriteToUDPAddrPort([]byte("registered"), target)
+	require.NoError(t, err)
+	require.NoError(t, guest.SetReadDeadline(time.Now().Add(time.Second)))
 	size, _, err := guest.ReadFromUDPAddrPort(data[:])
-	if err != nil || string(data[:size]) != "registered" {
-		t.Fatalf("registered datagram = %q, %v", data[:size], err)
-	}
+	require.NoError(t, err)
+	require.Equal(t, "registered", string(data[:size]), "registered datagram")
 }
 
 func testNode(t *testing.T, first, last uint16) *Node {
 	t.Helper()
 	node, err := New(Config{Bind: netip.MustParseAddr("127.0.0.31"), FirstPort: first, LastPort: last,
 		AllowPrivate: true, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return node
 }
 
 func testSocket(t *testing.T, ip string) *net.UDPConn {
 	t.Helper()
 	socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(ip), Port: 0})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return socket
 }
 

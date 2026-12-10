@@ -1,0 +1,27 @@
+#!/bin/sh
+# Run Go tests against a disposable, unpublished PostgreSQL database.
+# Usage: scripts/test-postgres [go test arguments]  (default: ./...)
+# Packages run one at a time (-p 1) because they share the database.
+set -eu
+if [ "$#" -eq 0 ]; then set -- ./...; fi
+cd "$(dirname "$0")/.."
+image="${REI_NATION_GO_IMAGE:-golang:1.27.4}"
+# Docker creates a new cache volume root-owned; hand it to the user once.
+if ! docker volume inspect rei-nation-gocache >/dev/null 2>&1; then
+ docker volume create rei-nation-gocache >/dev/null
+ docker run --rm --security-opt label=disable -v rei-nation-gocache:/cache "$image" chown "$(id -u):$(id -g)" /cache
+fi
+pg_name="rei-nation-storage-test-$$"
+trap 'docker rm -f "$pg_name" >/dev/null 2>&1 || true' EXIT HUP INT TERM
+docker run --rm -d --name "$pg_name" -e POSTGRES_PASSWORD=rei-nation-test postgres:18 >/dev/null
+attempt=0
+until docker exec "$pg_name" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; do
+ attempt=$((attempt+1))
+ if [ "$attempt" -ge 40 ]; then echo 'Test database did not become ready' >&2; exit 1; fi
+ sleep 1
+done
+docker run --rm -i --security-opt label=disable -u "$(id -u):$(id -g)" --network "container:$pg_name" \
+ -v "$PWD":/src -w /src -v rei-nation-gocache:/cache \
+ -e GOCACHE=/cache/build -e GOMODCACHE=/cache/mod -e GOFLAGS=-buildvcs=false \
+ -e REI_NATION_TEST_DATABASE_URL=postgres://postgres:rei-nation-test@127.0.0.1/postgres?sslmode=disable \
+ "$image" go test -p 1 -count=1 "$@"
