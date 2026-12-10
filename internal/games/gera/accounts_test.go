@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/fesl"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 )
 
 // memStore is an in-memory IdentityStore for exercising the account flow.
@@ -76,7 +76,7 @@ func (s *memStore) Personas(_ context.Context, account int64) ([]storage.Persona
 func newTestServer(t *testing.T) *server {
 	t.Helper()
 	def := Definition(false)
-	opts := game.Options{PublicIP: netip.MustParseAddr("192.0.2.10"),
+	opts := title.Env{PublicIP: netip.MustParseAddr("192.0.2.10"),
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Store: newMemStore()}
 	return def.New(opts).(*server)
 }

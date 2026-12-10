@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/fesl"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 )
 
 // memSocial is an in-memory stand-in for the PostgreSQL social rules the adapter
@@ -267,7 +267,7 @@ func (s *memSocial) TopStats(_ context.Context, _, key string, first, count int,
 func newSocialServer(t *testing.T) (*server, *memSocial) {
 	t.Helper()
 	store := newMemSocial()
-	opts := game.Options{PublicIP: netip.MustParseAddr("192.0.2.10"),
+	opts := title.Env{PublicIP: netip.MustParseAddr("192.0.2.10"),
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Store: store}
 	return Definition(false).New(opts).(*server), store
 }

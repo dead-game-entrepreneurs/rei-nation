@@ -8,10 +8,10 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/fesl"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 )
 
 // memProfiles adds account profiles and password changes to memStore.
@@ -71,7 +71,7 @@ const conflictMail = "taken@example.com"
 
 func TestAccountOptions(t *testing.T) {
 	store := &memProfiles{memStore: newMemStore(), profiles: map[int64]map[string]string{}}
-	s := Definition(false).New(game.Options{PublicIP: netip.MustParseAddr("192.0.2.10"),
+	s := Definition(false).New(title.Env{PublicIP: netip.MustParseAddr("192.0.2.10"),
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Store: store}).(*server)
 	_, conn, cleanup := dialHandler(t, s)
 	defer cleanup()

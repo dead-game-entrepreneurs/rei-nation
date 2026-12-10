@@ -1,12 +1,14 @@
-// Package connectivity implements the shared DirtySock peer introduction service.
-package connectivity
+// Package demangler is the shared ProtoMangle service on port 3658: DirtySock
+// clients ask it for a peer's address and probe it over UDP so it can observe
+// their NAT mappings. Titles admit the pairs that may look each other up.
+// See docs/services/demangler.md.
+package demangler
 
 import (
 	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -18,19 +20,35 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/service"
 )
 
-const DemanglerPort uint16 = 3658
+// Port is the TCP and UDP port DirtySock clients hardcode for ProtoMangle.
+const Port uint16 = 3658
 
-const maxDemanglerSessions = 4096
+const maxSessions = 4096
 
-// Demangler answers ProtoMangle v1 probes for a pair admitted by a game session.
-// Advertised peers come from observed UDP endpoints.
-type Demangler struct {
+// Options configures the service. TCP and UDP are the bound port-3658
+// listeners; a nil listener leaves that half unserved, as in tests.
+type Options struct {
+	PublicIP netip.Addr
+	Log      *slog.Logger
+	TCP      net.Listener
+	UDP      *net.UDPConn
+}
+
+// Service answers ProtoMangle lookups and probes for pairs admitted by titles.
+// Advertised peers come from observed UDP endpoints. Clients hardcode the port,
+// so every title in the process shares one Service.
+type Service struct {
 	publicIP netip.Addr
-	port     uint16
 	log      *slog.Logger
-	mu       sync.Mutex
+	tcp      net.Listener
+	udp      *net.UDPConn
+	other    atomic.Pointer[func(netip.AddrPort, []byte)]
+
+	mu sync.Mutex
 	// Titles choose session IDs independently, so one ID can name several pairs.
 	sessions map[string][]*session
 	// tags finds a probe's slot without scanning every session under the lock.
@@ -67,8 +85,12 @@ func (p *peer) abandoned(now time.Time) bool {
 	return p.local.IsValid() && now.Sub(last) >= time.Minute
 }
 
-func NewDemangler(publicIP netip.Addr, port uint16) *Demangler {
-	return &Demangler{publicIP: publicIP, port: port, log: slog.New(slog.DiscardHandler),
+func New(o Options) *Service {
+	log := o.Log
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &Service{publicIP: o.PublicIP, log: log, tcp: o.TCP, udp: o.UDP,
 		sessions: make(map[string][]*session), tags: make(map[string]slot)}
 }
 
@@ -76,7 +98,7 @@ func NewDemangler(publicIP netip.Addr, port uint16) *Demangler {
 // reports false when the session limit refused the pair. The same pair admitted
 // again is shared until every admission releases it; a different pair with the
 // same id and either address replaces it. Callers log, outside their own locks.
-func (d *Demangler) Admit(id string, host, guest netip.Addr, expires time.Time) (func(), bool) {
+func (d *Service) Admit(id string, host, guest netip.Addr, expires time.Time) (func(), bool) {
 	id = strings.ToLower(id)
 	s := &session{ip: [2]netip.Addr{host, guest}, expires: expires, refs: 1}
 	for i := range s.clients {
@@ -100,7 +122,7 @@ func (d *Demangler) Admit(id string, host, guest netip.Addr, expires time.Time) 
 
 // admit stores s, or joins a live session for the same pair, and reports
 // whether the pair is held. Logging stays outside the lock.
-func (d *Demangler) admit(id string, s *session) (*session, bool) {
+func (d *Service) admit(id string, s *session) (*session, bool) {
 	now := time.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -138,7 +160,7 @@ func (d *Demangler) admit(id string, s *session) (*session, bool) {
 			d.sessions[key] = list
 		}
 	}
-	if total >= maxDemanglerSessions {
+	if total >= maxSessions {
 		return s, false
 	}
 	d.sessions[id] = append(d.sessions[id], s)
@@ -155,7 +177,7 @@ func newTag() string {
 }
 
 // forget drops s's probe tags. Callers hold d.mu.
-func (d *Demangler) forget(s *session) {
+func (d *Service) forget(s *session) {
 	for i, c := range s.clients {
 		if d.tags[c.tag] == (slot{s, i}) {
 			delete(d.tags, c.tag)
@@ -172,12 +194,12 @@ func (s *session) shares(other *session) bool {
 }
 
 // versions maps the ProtoMangle version a client sends to its HTTP handler.
-// Add a revision only from a client trace; see docs/protomangle.md.
-var versions = map[string]func(*Demangler, *http.Request, netip.Addr) (string, bool){
-	"1.0": (*Demangler).serveV1,
+// Add a revision only from a client trace; see docs/services/demangler.md.
+var versions = map[string]func(*Service, *http.Request, netip.Addr) (string, bool){
+	"1.0": (*Service).serveV1,
 }
 
-func (d *Demangler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (d *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Older clients read the key/value body directly and expect a fixed size.
 	body := "status=failure\n"
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
@@ -208,7 +230,7 @@ func clip(s string) string {
 }
 
 // Probe returns true for ProtoMangle datagrams, including invalid and expired tags.
-func (d *Demangler) Probe(from netip.AddrPort, data []byte) bool {
+func (d *Service) Probe(from netip.AddrPort, data []byte) bool {
 	if !bytes.HasPrefix(data, []byte("sourceIP=")) && !bytes.HasPrefix(data, []byte("tag=")) {
 		return false
 	}
@@ -236,73 +258,33 @@ func (d *Demangler) Probe(from netip.AddrPort, data []byte) bool {
 	return true
 }
 
-// Service owns the ProtoMangle listeners for every title in the process.
-// Clients hardcode the port, so titles share one instance instead of binding it.
-type Service struct {
-	*Demangler
-	listener net.Listener
-	udp      *net.UDPConn
-	other    atomic.Pointer[func(netip.AddrPort, []byte)]
-}
-
-func NewService(publicIP netip.Addr, listener net.Listener, udp *net.UDPConn, log *slog.Logger) *Service {
-	d := NewDemangler(publicIP, DemanglerPort)
-	d.log = log
-	return &Service{Demangler: d, listener: listener, udp: udp}
-}
-
 // HandleOther claims UDP datagrams on the demangler port that are not probes.
 // Only one title may claim them; later claims return false.
-func (s *Service) HandleOther(h func(from netip.AddrPort, data []byte)) bool {
-	return s.other.CompareAndSwap(nil, &h)
+func (d *Service) HandleOther(h func(from netip.AddrPort, data []byte)) bool {
+	return d.other.CompareAndSwap(nil, &h)
 }
 
 // Conn is the demangler's UDP socket, for a title that answers from this port.
-func (s *Service) Conn() *net.UDPConn {
-	return s.udp
+func (d *Service) Conn() *net.UDPConn {
+	return d.udp
 }
 
-func (s *Service) Services() []func(context.Context) error {
-	return []func(context.Context) error{
-		func(ctx context.Context) error { return ServeHTTP(ctx, s.listener, s.Demangler) },
-		func(ctx context.Context) error {
-			return ServeUDP(ctx, s.udp, func(from netip.AddrPort, data []byte) {
-				if !s.Probe(from, data) {
-					if h := s.other.Load(); h != nil {
+// Runners serve the bound listeners.
+func (d *Service) Runners() []service.Runner {
+	var runners []service.Runner
+	if d.tcp != nil {
+		runners = append(runners, func(ctx context.Context) error { return service.ServeHTTP(ctx, d.tcp, d) })
+	}
+	if d.udp != nil {
+		runners = append(runners, func(ctx context.Context) error {
+			return service.ServeUDP(ctx, d.udp, func(from netip.AddrPort, data []byte) {
+				if !d.Probe(from, data) {
+					if h := d.other.Load(); h != nil {
 						(*h)(from, data)
 					}
 				}
 			})
-		},
+		})
 	}
-}
-
-func ServeHTTP(ctx context.Context, listener net.Listener, h http.Handler) error {
-	s := &http.Server{Handler: h, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second,
-		WriteTimeout: 5 * time.Second, MaxHeaderBytes: 4096, BaseContext: func(net.Listener) context.Context { return ctx }}
-	stop := context.AfterFunc(ctx, func() { s.Close() })
-	defer stop()
-	err := s.Serve(listener)
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
-	}
-	return err
-}
-
-func ServeUDP(ctx context.Context, s *net.UDPConn, receive func(netip.AddrPort, []byte)) error {
-	stop := context.AfterFunc(ctx, func() { s.Close() })
-	defer stop()
-	// Leave room for the full UDP datagram so large peer packets aren't truncated.
-	buf := make([]byte, 65536)
-	for {
-		n, from, err := s.ReadFromUDPAddrPort(buf)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return err
-		}
-		from = netip.AddrPortFrom(from.Addr().Unmap(), from.Port())
-		receive(from, buf[:n])
-	}
+	return runners
 }

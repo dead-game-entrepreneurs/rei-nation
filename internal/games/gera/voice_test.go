@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/connectivity"
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/service/demangler"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 )
 
 func TestVoiceSessionIDMatchesClientFormat(t *testing.T) {
@@ -31,9 +31,9 @@ func TestVoiceSessionIDMatchesClientFormat(t *testing.T) {
 // session ID until one of them leaves or the game closes.
 func TestTheaterAdmitsVoicePairs(t *testing.T) {
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	demangler := connectivity.NewService(netip.MustParseAddr("192.0.2.10"), nil, nil, quiet)
-	s := Definition(false).New(game.Options{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: quiet,
-		Store: newMemStore(), Demangler: demangler}).(*server)
+	mangle := demangler.New(demangler.Options{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: quiet})
+	s := Definition(false).New(title.Env{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: quiet,
+		Store: newMemStore(), Demangler: mangle}).(*server)
 	hostKey := s.issueKey(identity{accountID: 1, personaID: 10, personaName: "Host"})
 	aKey := s.issueKey(identity{accountID: 2, personaID: 20, personaName: "Talker"})
 	bKey := s.issueKey(identity{accountID: 3, personaID: 30, personaName: "Leaver"})
@@ -56,7 +56,7 @@ func TestTheaterAdmitsVoicePairs(t *testing.T) {
 		r.RemoteAddr = "127.0.0.1:4242"
 		r.AddCookie(&http.Cookie{Name: "sessionID", Value: session})
 		w := httptest.NewRecorder()
-		demangler.ServeHTTP(w, r)
+		mangle.ServeHTTP(w, r)
 		return strings.HasPrefix(w.Body.String(), "status=probe\n")
 	}
 
@@ -107,9 +107,9 @@ func TestTheaterAdmitsVoicePairs(t *testing.T) {
 
 func TestVoicePairsStopAtRetailSize(t *testing.T) {
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	demangler := connectivity.NewService(netip.MustParseAddr("192.0.2.10"), nil, nil, quiet)
-	s := Definition(false).New(game.Options{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: quiet,
-		Store: newMemStore(), Demangler: demangler}).(*server)
+	mangle := demangler.New(demangler.Options{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: quiet})
+	s := Definition(false).New(title.Env{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: quiet,
+		Store: newMemStore(), Demangler: mangle}).(*server)
 	g := &hostedGame{gid: 1, hostIP: "127.0.0.1", host: identity{personaID: 1}, players: map[int]*gamePlayer{}}
 	for pid := 1; pid <= voiceSeats+1; pid++ {
 		p := &gamePlayer{uid: int64(pid), ip: "127.0.0.1"}
@@ -130,9 +130,9 @@ func TestVoicePairsStopAtRetailSize(t *testing.T) {
 
 func TestVoiceCountsUnseatedHostAndReplacedSeats(t *testing.T) {
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	demangler := connectivity.NewService(netip.MustParseAddr("192.0.2.10"), nil, nil, quiet)
-	s := Definition(false).New(game.Options{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: quiet,
-		Store: newMemStore(), Demangler: demangler}).(*server)
+	mangle := demangler.New(demangler.Options{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: quiet})
+	s := Definition(false).New(title.Env{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: quiet,
+		Store: newMemStore(), Demangler: mangle}).(*server)
 	// The host has no seat yet, so seven guests already make eight talkers.
 	g := &hostedGame{gid: 1, hostIP: "127.0.0.1", host: identity{personaID: 99}, players: map[int]*gamePlayer{}}
 	for pid := 2; pid <= voiceSeats+1; pid++ {

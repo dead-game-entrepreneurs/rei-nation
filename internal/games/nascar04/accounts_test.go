@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 )
 
 func TestAccountRecovery(t *testing.T) {
@@ -37,7 +37,7 @@ func TestAccountRecovery(t *testing.T) {
 	}
 	type email struct{ recipient, subject, body string }
 	messages := make(chan email, 4)
-	h := Definition().New(game.Options{
+	h := Definition().New(title.Env{
 		PublicIP: netip.MustParseAddr("127.0.0.1"), Store: store,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		SendRecoveryMail: func(_ context.Context, recipient, subject, body string) error {

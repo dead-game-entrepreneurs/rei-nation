@@ -11,13 +11,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/connectivity"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/gera/relay"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/fesl"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/ssl2"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/service"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 )
 
 const (
@@ -43,16 +44,19 @@ const (
 )
 
 // Definition reserves the relay control port only when relay control is configured.
-func Definition(relayControl bool) game.Definition {
+func Definition(relayControl bool) title.Definition {
 	aux := []uint16{messengerPort, theaterPort}
 	if relayControl {
 		aux = append(aux, relayControlPort)
 	}
-	return game.Definition{Key: gameKey, TCPPort: feslPort, AuxTCP: aux,
-		UDP: []uint16{theaterPort}, Demangler: true,
-		New: func(opts game.Options) game.Runtime {
+	return title.Definition{Info: game.Info{Key: gameKey, TCPPort: feslPort, AuxTCP: aux, UDP: []uint16{theaterPort}},
+		Services: title.Services{Demangler: true},
+		New: func(opts title.Env) title.Runtime {
 			s := &server{opts: opts, sessions: make(map[*aries.Client]*account), keys: make(map[string]keyEntry),
 				clientKeys: make(map[*aries.Client][]string)}
+			if opts.Demangler != nil {
+				s.voice = opts.Demangler
+			}
 			s.store, _ = opts.Store.(storage.IdentityStore)
 			s.stats, _ = opts.Store.(storage.StatsStore)
 			s.social, _ = opts.Store.(socialStore)
@@ -77,7 +81,7 @@ func Definition(relayControl bool) game.Definition {
 			}
 			return s
 		},
-		Serve: func(ctx context.Context, ln net.Listener, h game.Runtime) error {
+		Serve: func(ctx context.Context, ln net.Listener, h title.Runtime) error {
 			s := h.(*server)
 			if s.certErr != nil {
 				return s.certErr
@@ -89,7 +93,7 @@ func Definition(relayControl bool) game.Definition {
 }
 
 type server struct {
-	opts      game.Options
+	opts      title.Env
 	cert      []byte
 	key       *rsa.PrivateKey
 	certErr   error
@@ -98,6 +102,8 @@ type server struct {
 	social    socialStore
 	messenger *messenger
 	theater   *theater
+	// voice is nil when the process runs no demangler.
+	voice voiceDemangler
 	// relays is nil when no relay directory is configured.
 	relays      *relay.Hub
 	relayPolicy *relayPolicy
@@ -200,7 +206,7 @@ func (s *server) Services() []func(context.Context) error {
 	}
 	if udp := s.opts.UDP[theaterPort]; udp != nil {
 		services = append(services, func(ctx context.Context) error {
-			return connectivity.ServeUDP(ctx, udp, func(from netip.AddrPort, data []byte) {
+			return service.ServeUDP(ctx, udp, func(from netip.AddrPort, data []byte) {
 				s.theater.handleEcho(udp, from, data)
 			})
 		}, func(ctx context.Context) error {

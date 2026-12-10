@@ -1,4 +1,4 @@
-package connectivity
+package demangler
 
 import (
 	"fmt"
@@ -11,8 +11,8 @@ import (
 )
 
 // serveV1 answers ProtoMangle 1.0, the DirtySock revision NASCAR 04 and
-// GoldenEye ship. The wire format is described in docs/protomangle.md.
-func (d *Demangler) serveV1(r *http.Request, source netip.Addr) (string, bool) {
+// GoldenEye ship. The wire format is described in docs/services/demangler.md.
+func (d *Service) serveV1(r *http.Request, source netip.Addr) (string, bool) {
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/getPeerAddress":
 		return d.getPeer(r, source), true
@@ -24,7 +24,7 @@ func (d *Demangler) serveV1(r *http.Request, source netip.Addr) (string, bool) {
 	return "", false
 }
 
-func (d *Demangler) getPeer(r *http.Request, source netip.Addr) string {
+func (d *Service) getPeer(r *http.Request, source netip.Addr) string {
 	const failure = "status=failure\n"
 	cookie, err := r.Cookie("sessionID")
 	localIP, ipErr := netip.ParseAddr(r.Form.Get("myIP"))
@@ -44,7 +44,7 @@ func (d *Demangler) getPeer(r *http.Request, source netip.Addr) string {
 
 // lookup answers a getPeerAddress request under d.mu and reports whether the
 // session existed, so the caller can log a miss without holding the lock.
-func (d *Demangler) lookup(id string, source netip.Addr, local netip.AddrPort) (string, bool) {
+func (d *Service) lookup(id string, source netip.Addr, local netip.AddrPort) (string, bool) {
 	const failure = "status=failure\n"
 	now := time.Now()
 	d.mu.Lock()
@@ -87,5 +87,5 @@ func (d *Demangler) lookup(id string, source netip.Addr, local netip.AddrPort) (
 		return fmt.Sprintf("status=success\npeerIP=%s\npeerPort=%d\n", addr.Addr(), addr.Port()), true
 	}
 	return fmt.Sprintf("status=probe\ntargetIP-0=%s\ntargetPort-0=%d\ntag-0=%s\nsendCount-0=4\nsourcePort-0=%d\n",
-		d.publicIP, d.port, me.tag, local.Port()), true
+		d.publicIP, Port, me.tag, local.Port()), true
 }

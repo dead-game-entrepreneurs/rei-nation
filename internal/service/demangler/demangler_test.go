@@ -1,4 +1,4 @@
-package connectivity
+package demangler
 
 import (
 	"context"
@@ -17,7 +17,7 @@ func TestDemanglerAdmissionAndObservedEndpoints(t *testing.T) {
 	server := netip.MustParseAddr("192.0.2.10")
 	host := netip.MustParseAddr("198.51.100.1")
 	guest := netip.MustParseAddr("198.51.100.2")
-	d := NewDemangler(server, 3658)
+	d := New(Options{PublicIP: server})
 	cancel, _ := d.Admit("host", host, guest, time.Now().Add(time.Minute))
 	lookup := func(ip netip.Addr, name string) string {
 		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=10.0.0.5&myPort=3658&version=1.0", nil)
@@ -66,7 +66,7 @@ func TestDemanglerAdmissionAndObservedEndpoints(t *testing.T) {
 }
 
 func TestDemanglerSessionIDsAreScopedByAddress(t *testing.T) {
-	d := NewDemangler(netip.MustParseAddr("192.0.2.10"), DemanglerPort)
+	d := New(Options{PublicIP: netip.MustParseAddr("192.0.2.10")})
 	addr := netip.MustParseAddr
 	lookup := func(ip string) string {
 		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=10.0.0.5&myPort=3658&version=1.0", nil)
@@ -124,7 +124,7 @@ func TestServeSplitsProbesFromOtherTraffic(t *testing.T) {
 		t.Fatal(err)
 	}
 	server, client := open(), open()
-	s := NewService(netip.MustParseAddr("127.0.0.1"), ln, server, slog.New(slog.DiscardHandler))
+	s := New(Options{PublicIP: netip.MustParseAddr("127.0.0.1"), TCP: ln, UDP: server, Log: slog.New(slog.DiscardHandler)})
 	got := make(chan string, 4)
 	if !s.HandleOther(func(_ netip.AddrPort, data []byte) { got <- string(data) }) {
 		t.Fatal("first claim refused")
@@ -134,7 +134,7 @@ func TestServeSplitsProbesFromOtherTraffic(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 2)
-	for _, serve := range s.Services() {
+	for _, serve := range s.Runners() {
 		go func() { done <- serve(ctx) }()
 	}
 	to := server.LocalAddr().(*net.UDPAddr).AddrPort()
@@ -162,7 +162,7 @@ func TestServeSplitsProbesFromOtherTraffic(t *testing.T) {
 
 func TestDemanglerVersionDispatch(t *testing.T) {
 	var logs strings.Builder
-	d := NewDemangler(netip.MustParseAddr("192.0.2.10"), DemanglerPort)
+	d := New(Options{PublicIP: netip.MustParseAddr("192.0.2.10")})
 	d.log = slog.New(slog.NewTextHandler(&logs, nil))
 	serve := func(method, target, body string) string {
 		r := httptest.NewRequest(method, target, strings.NewReader(body))
@@ -198,7 +198,7 @@ func TestDemanglerVersionDispatch(t *testing.T) {
 // Two admissions of one pair, such as the same personas in two rooms, share it
 // until both release; a repeated release must not drop the other's hold.
 func TestDemanglerSharesRepeatedPair(t *testing.T) {
-	d := NewDemangler(netip.MustParseAddr("192.0.2.10"), DemanglerPort)
+	d := New(Options{PublicIP: netip.MustParseAddr("192.0.2.10")})
 	host, guest := netip.MustParseAddr("198.51.100.1"), netip.MustParseAddr("198.51.100.2")
 	lookup := func(port string) string {
 		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=10.0.0.5&myPort="+port+"&version=1.0", nil)
@@ -255,9 +255,9 @@ func TestDemanglerSharesRepeatedPair(t *testing.T) {
 }
 
 func TestDemanglerReportsRefusedPairs(t *testing.T) {
-	d := NewDemangler(netip.MustParseAddr("192.0.2.10"), DemanglerPort)
+	d := New(Options{PublicIP: netip.MustParseAddr("192.0.2.10")})
 	expires := time.Now().Add(time.Minute)
-	for i := range maxDemanglerSessions {
+	for i := range maxSessions {
 		guest := netip.AddrFrom4([4]byte{198, 51, byte(i >> 8), byte(i)})
 		if _, ok := d.Admit("pair"+strconv.Itoa(i), netip.MustParseAddr("203.0.113.1"), guest, expires); !ok {
 			t.Fatalf("pair %d refused below the limit", i)

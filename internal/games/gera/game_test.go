@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/fesl"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/ssl2/ssl2test"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 )
 
 func TestHelloPingGoodbye(t *testing.T) {
@@ -21,7 +21,7 @@ func TestHelloPingGoodbye(t *testing.T) {
 		t.Fatal(err)
 	}
 	def := Definition(false)
-	h := def.New(game.Options{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	h := def.New(title.Env{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	// Exercise the FESL transaction logic over a plain listener; the SSL
@@ -97,7 +97,7 @@ func TestServeOverSSL(t *testing.T) {
 		t.Fatal(err)
 	}
 	def := Definition(false)
-	h := def.New(game.Options{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	h := def.New(title.Env{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- def.Serve(ctx, ln, h) }()

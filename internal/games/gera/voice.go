@@ -15,6 +15,11 @@ const (
 	voiceSeats = 8
 )
 
+// voiceDemangler is what voice chat needs from the shared demangler.
+type voiceDemangler interface {
+	Admit(id string, host, guest netip.Addr, expires time.Time) (release func(), ok bool)
+}
+
 // voiceSessionID mirrors the client's "%ligera%li" ProtoMangle session ID,
 // smaller user ID first; see docs/games/gera/internet-play.md.
 func voiceSessionID(a, b int64) string {
@@ -42,7 +47,7 @@ func (n voiceNote) log(h *theater, gid int) {
 // admitVoice lets p and every other member of g look each other up in the
 // demangler. Callers hold h.mu and log the note after releasing it.
 func (h *theater) admitVoice(g *hostedGame, p *gamePlayer) (note voiceNote) {
-	d := h.srv.opts.Demangler
+	d := h.srv.voice
 	ip, err := netip.ParseAddr(p.ip)
 	if d == nil || err != nil || p.uid == 0 {
 		return note

@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 )
 
 func TestFESLFragments(t *testing.T) {
@@ -282,7 +282,7 @@ func TestPostgresPS2Services(t *testing.T) {
 	}
 	t.Cleanup(db.Close)
 	messengerListener := loopbackListener(t)
-	handler := Definition("", "", "").New(game.Options{Store: db, PublicIP: netip.MustParseAddr("127.0.0.1")}).(*fesl)
+	handler := Definition("", "", "").New(title.Env{Store: db, PublicIP: netip.MustParseAddr("127.0.0.1")}).(*fesl)
 	runListener(t, messengerListener, handler.messenger)
 	feslListener := loopbackListener(t)
 	runListener(t, feslListener, handler)

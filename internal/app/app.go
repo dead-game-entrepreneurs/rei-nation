@@ -1,23 +1,21 @@
-// Package app validates configuration and owns the process listeners.
+// Package app reads and validates the REI_NATION_* configuration and selects
+// the titles to run. internal/server binds and runs them.
 package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"net/netip"
-	"slices"
+	"net/url"
+	"strconv"
 	"strings"
-	"time"
 
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/connectivity"
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/server"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/service/demangler"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 )
 
 type Config struct {
@@ -29,30 +27,106 @@ type Config struct {
 	RelayDir         string
 	RelayForce       []string
 	SendRecoveryMail func(ctx context.Context, recipient, subject, body string) error
+	TSFP             TSFP
 }
 
-func (c Config) Select(registry []game.Definition) ([]game.Definition, error) {
+// TSFP holds the TimeSplitters FESL certificate and optional relay settings.
+type TSFP struct {
+	CertFile, KeyFile, RelayIP               string
+	RelayTokens, RelayCertFile, RelayKeyFile string
+}
+
+func lookup(getenv func(string) string) func(key, fallback string) string {
+	return func(key, fallback string) string {
+		if value := getenv(key); value != "" {
+			return value
+		}
+		return fallback
+	}
+}
+
+// HealthPort is REI_NATION_HEALTH_PORT, also read alone by the -healthcheck probe.
+func HealthPort(getenv func(string) string) (uint16, error) {
+	port, err := strconv.ParseUint(lookup(getenv)("REI_NATION_HEALTH_PORT", "8086"), 10, 16)
+	if err != nil || port == 0 {
+		return 0, errors.New("invalid REI_NATION_HEALTH_PORT")
+	}
+	return uint16(port), nil
+}
+
+// FromEnv reads the configuration. getenv is os.Getenv outside tests.
+func FromEnv(getenv func(string) string) (Config, error) {
+	env := lookup(getenv)
+	var c Config
+	var err error
+	if c.HealthPort, err = HealthPort(getenv); err != nil {
+		return c, err
+	}
+	if c.Bind, err = netip.ParseAddr(env("REI_NATION_BIND", "127.0.0.1")); err != nil {
+		return c, errors.New("invalid REI_NATION_BIND")
+	}
+	if c.PublicIP, err = netip.ParseAddr(env("REI_NATION_PUBLIC_IP", c.Bind.String())); err != nil {
+		return c, errors.New("invalid REI_NATION_PUBLIC_IP")
+	}
+	c.Games, c.Relay, c.RelayDir = env("REI_NATION_GAMES", "nascar04,tsfp"), env("REI_NATION_RELAY", "auto"), getenv("REI_NATION_GERA_RELAY_DIR")
+	if force := getenv("REI_NATION_GERA_RELAY_FORCE"); force != "" {
+		c.RelayForce = strings.Split(force, ",")
+	}
+	c.SendRecoveryMail, err = NewRecoverySender(getenv("REI_NATION_SMTP_ADDR"), getenv("REI_NATION_SMTP_FROM"),
+		getenv("REI_NATION_SMTP_USER"), getenv("REI_NATION_SMTP_PASSWORD"))
+	if err != nil {
+		return c, err
+	}
+	c.TSFP = TSFP{
+		CertFile: env("REI_NATION_TSFP_CERT", "/tsfp-certs/fesl-cert.pem"), KeyFile: env("REI_NATION_TSFP_KEY", "/tsfp-certs/fesl-key.pem"),
+		RelayIP: getenv("REI_NATION_TSFP_RELAY_IP"), RelayTokens: getenv("REI_NATION_TSFP_RELAY_TOKENS"),
+		RelayCertFile: getenv("REI_NATION_TSFP_RELAY_CONTROL_CERT"), RelayKeyFile: getenv("REI_NATION_TSFP_RELAY_CONTROL_KEY"),
+	}
+	return c, nil
+}
+
+// DatabaseURL is REI_NATION_DATABASE_URL, or a loopback URL built from
+// POSTGRES_PASSWORD and REI_NATION_PG_PORT.
+func DatabaseURL(getenv func(string) string) (string, error) {
+	if dsn := getenv("REI_NATION_DATABASE_URL"); dsn != "" {
+		return dsn, nil
+	}
+	password := getenv("POSTGRES_PASSWORD")
+	if password == "" {
+		return "", errors.New("set REI_NATION_DATABASE_URL or POSTGRES_PASSWORD")
+	}
+	u := url.URL{
+		Scheme: "postgres", User: url.UserPassword("eanation", password), Path: "/eanation",
+		Host: net.JoinHostPort("127.0.0.1", lookup(getenv)("REI_NATION_PG_PORT", "55434")), RawQuery: "sslmode=disable",
+	}
+	return u.String(), nil
+}
+
+// Select validates the addresses and returns the registered titles named in
+// Games, in that order. Ports may not overlap, except that every title using
+// the demangler shares its port.
+func (c Config) Select(registry []title.Definition) ([]title.Definition, error) {
 	if !c.Bind.Is4() || !c.PublicIP.Is4() || c.PublicIP.IsUnspecified() ||
 		c.PublicIP.IsMulticast() || c.PublicIP == netip.MustParseAddr("255.255.255.255") || c.HealthPort == 0 {
 		return nil, errors.New("bind and advertised addresses must be IPv4, public IP must be reachable, and health port must be set")
 	}
-	definitions := make(map[string]game.Definition, len(registry))
+	definitions := make(map[string]title.Definition, len(registry))
 	for _, d := range registry {
-		if _, exists := definitions[d.Key]; exists {
-			return nil, fmt.Errorf("duplicate title registration %q", d.Key)
+		if _, exists := definitions[d.Info.Key]; exists {
+			return nil, fmt.Errorf("duplicate title registration %q", d.Info.Key)
 		}
-		definitions[d.Key] = d
+		definitions[d.Info.Key] = d
 	}
 	used := map[uint16]string{c.HealthPort: "health"}
 	usedUDP := make(map[uint16]string)
 	if c.Relay != "" && c.Relay != "auto" && c.Relay != "always" && c.Relay != "off" {
 		return nil, errors.New("REI_NATION_RELAY must be auto, always, or off")
 	}
-	var selected []game.Definition
+	var selected []title.Definition
 	for key := range strings.SplitSeq(c.Games, ",") {
 		key = strings.TrimSpace(key)
 		d, ok := definitions[key]
-		if !ok || d.TCPPort == 0 || d.New == nil {
+		if !ok || d.Info.TCPPort == 0 || d.New == nil {
 			return nil, fmt.Errorf("unknown or invalid title %q", key)
 		}
 		for _, ep := range []struct {
@@ -60,8 +134,8 @@ func (c Config) Select(registry []game.Definition) ([]game.Definition, error) {
 			ports    []uint16
 			used     map[uint16]string
 		}{
-			{"TCP", append([]uint16{d.TCPPort}, d.AuxTCP...), used},
-			{"UDP", d.UDP, usedUDP},
+			{"TCP", d.Info.Ports(), used},
+			{"UDP", d.Info.UDP, usedUDP},
 		} {
 			for _, port := range ep.ports {
 				if prior, ok := ep.used[port]; ok {
@@ -77,165 +151,42 @@ func (c Config) Select(registry []game.Definition) ([]game.Definition, error) {
 	}
 	other := ""
 	for _, d := range selected {
-		if !usesDemangler(d) {
+		if !d.Services.UsesDemangler() {
 			continue
 		}
 		for _, ep := range []struct {
 			protocol string
 			used     map[uint16]string
 		}{{"TCP", used}, {"UDP", usedUDP}} {
-			if prior, ok := ep.used[connectivity.DemanglerPort]; ok {
-				return nil, fmt.Errorf("%s port %d is shared by %s and the demangler", ep.protocol, connectivity.DemanglerPort, prior)
+			if prior, ok := ep.used[demangler.Port]; ok {
+				return nil, fmt.Errorf("%s port %d is shared by %s and the demangler", ep.protocol, demangler.Port, prior)
 			}
 		}
-		if d.DemanglerOther {
+		if d.Services.DemanglerOther {
 			if other != "" {
-				return nil, fmt.Errorf("%s and %s both claim demangler UDP traffic", other, d.Key)
+				return nil, fmt.Errorf("%s and %s both claim demangler UDP traffic", other, d.Info.Key)
 			}
-			other = d.Key
+			other = d.Info.Key
 		}
 	}
 	return selected, nil
 }
 
-func usesDemangler(d game.Definition) bool {
-	return d.Demangler || d.DemanglerOther
+// Validate runs each selected title's own settings check.
+func (c Config) Validate(selected []title.Definition) error {
+	for _, d := range selected {
+		if d.Validate != nil {
+			if err := d.Validate(c.PublicIP); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
-type Store interface {
-	storage.IdentityStore
-	Ping(context.Context) error
-}
-
-func Run(ctx context.Context, c Config, selected []game.Definition, store Store, log *slog.Logger) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var listeners []net.Listener
-	var packets []*net.UDPConn
-	defer func() {
-		for _, ln := range listeners {
-			ln.Close()
-		}
-		for _, socket := range packets {
-			socket.Close()
-		}
-	}()
-	bind := func(host netip.Addr, port uint16) (net.Listener, error) {
-		ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", netip.AddrPortFrom(host, port).String())
-		if err != nil {
-			return nil, err
-		}
-		listeners = append(listeners, ln)
-		return ln, nil
-	}
-	health, err := bind(netip.MustParseAddr("127.0.0.1"), c.HealthPort)
-	if err != nil {
-		return fmt.Errorf("bind health: %w", err)
-	}
-	type title struct {
-		ln   net.Listener
-		opts game.Options
-		def  game.Definition
-	}
-	var demangler *connectivity.Service
-	if slices.ContainsFunc(selected, usesDemangler) {
-		ln, err := bind(c.Bind, connectivity.DemanglerPort)
-		if err != nil {
-			return fmt.Errorf("bind demangler TCP %d: %w", connectivity.DemanglerPort, err)
-		}
-		s, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(c.Bind, connectivity.DemanglerPort)))
-		if err != nil {
-			return fmt.Errorf("bind demangler UDP %d: %w", connectivity.DemanglerPort, err)
-		}
-		packets = append(packets, s)
-		demangler = connectivity.NewService(c.PublicIP, ln, s, log.With("service", "demangler"))
-	}
-	var runtimes []title
-	for _, d := range selected {
-		ln, err := bind(c.Bind, d.TCPPort)
-		if err != nil {
-			return fmt.Errorf("bind %s: %w", d.Key, err)
-		}
-		options := game.Options{PublicIP: c.PublicIP, TCPPort: d.TCPPort, Store: store,
-			Log: log.With("game", d.Key), Relay: c.Relay, RelayDir: c.RelayDir, RelayForce: c.RelayForce, SendRecoveryMail: c.SendRecoveryMail,
-			AuxTCP: make(map[uint16]net.Listener), UDP: make(map[uint16]*net.UDPConn)}
-		if usesDemangler(d) {
-			options.Demangler = demangler
-		}
-		for _, port := range d.AuxTCP {
-			if options.AuxTCP[port], err = bind(c.Bind, port); err != nil {
-				return fmt.Errorf("bind %s TCP %d: %w", d.Key, port, err)
-			}
-		}
-		for _, port := range d.UDP {
-			s, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(c.Bind, port)))
-			if err != nil {
-				return fmt.Errorf("bind %s UDP %d: %w", d.Key, port, err)
-			}
-			packets = append(packets, s)
-			options.UDP[port] = s
-		}
-		runtimes = append(runtimes, title{ln, options, d})
-	}
-
-	titles := make(map[string]int, len(selected))
-	for _, d := range selected {
-		titles[d.Key] = int(d.TCPPort)
-	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		check, cancel := context.WithTimeout(r.Context(), time.Second)
-		defer cancel()
-		if store.Ping(check) != nil {
-			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(struct {
-			Games map[string]int `json:"games"`
-		}{titles})
-	})
-	web := &http.Server{Handler: mux, ReadHeaderTimeout: 2 * time.Second}
-
-	services := []func(context.Context) error{func(context.Context) error {
-		err := web.Serve(health)
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
-	}}
-	if demangler != nil {
-		services = append(services, demangler.Services()...)
-		log.Info("demangler listeners ready", "port", connectivity.DemanglerPort, "public_ip", c.PublicIP)
-	}
-	for _, t := range runtimes {
-		handler := t.def.New(t.opts)
-		services = append(services, func(ctx context.Context) error {
-			if t.def.Serve != nil {
-				return t.def.Serve(ctx, t.ln, handler)
-			}
-			return aries.Serve(ctx, t.ln, handler)
-		})
-		services = append(services, handler.Services()...)
-		log.Info("title listeners ready", "game", t.def.Key, "bind", t.ln.Addr(), "public_ip", c.PublicIP)
-	}
-	results := make(chan error, len(services))
-	for _, serve := range services {
-		go func() { results <- serve(ctx) }()
-	}
-	var first error
-	remaining := len(services)
-	select {
-	case <-ctx.Done():
-	case first = <-results:
-		remaining--
-	}
-	cancel()
-	web.Close()
-	for range remaining {
-		if err := <-results; first == nil {
-			first = err
-		}
-	}
-	return first
+// Run hands the configuration and selected titles to the server.
+func Run(ctx context.Context, c Config, selected []title.Definition, store server.Store, log *slog.Logger) error {
+	return server.Run(ctx, server.Options{Bind: c.Bind, PublicIP: c.PublicIP, HealthPort: c.HealthPort,
+		Env: title.Env{Relay: c.Relay, RelayDir: c.RelayDir, RelayForce: c.RelayForce, SendRecoveryMail: c.SendRecoveryMail}},
+		selected, store, log)
 }

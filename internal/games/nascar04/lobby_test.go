@@ -18,6 +18,7 @@ import (
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 )
 
 type testStore struct {
@@ -196,8 +197,8 @@ func TestLobbyFlow(t *testing.T) {
 			}
 		})
 		store := &testStore{accounts: map[string]storage.Account{}, personas: map[string]testPersona{}}
-		h := Definition().New(game.Options{
-			PublicIP: netip.MustParseAddr(public), TCPPort: ln.Addr().(*net.TCPAddr).AddrPort().Port(),
+		h := Definition().New(title.Env{
+			PublicIP: netip.MustParseAddr(public), Info: game.Info{TCPPort: ln.Addr().(*net.TCPAddr).AddrPort().Port()},
 			Store: store, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		})
 		addr = ln.Addr().String()

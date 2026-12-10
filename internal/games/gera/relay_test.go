@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/connectivity"
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/gera/relay"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/fesl"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/service"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 )
 
 // TestTheaterRelayedJoin forces a loopback relay join and checks that each side
@@ -37,7 +37,7 @@ func TestTheaterRelayedJoin(t *testing.T) {
 	}
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	// A loopback public IP keeps observed loopback endpoints as they are.
-	s := Definition(true).New(game.Options{PublicIP: netip.MustParseAddr("127.0.0.1"), Log: quiet,
+	s := Definition(true).New(title.Env{PublicIP: netip.MustParseAddr("127.0.0.1"), Log: quiet,
 		Store: newMemStore(), RelayDir: dir, RelayForce: []string{"*"}}).(*server)
 	if s.relays == nil {
 		t.Fatal("relay hub not loaded")
@@ -75,7 +75,7 @@ func TestTheaterRelayedJoin(t *testing.T) {
 	})
 	wg.Go(func() { aries.ServeWithOptions(ctx, ln, s.theater, aries.ServeOptions{IdleTimeout: time.Minute}) })
 	wg.Go(func() {
-		connectivity.ServeUDP(ctx, udp, func(from netip.AddrPort, data []byte) { s.theater.handleEcho(udp, from, data) })
+		service.ServeUDP(ctx, udp, func(from netip.AddrPort, data []byte) { s.theater.handleEcho(udp, from, data) })
 	})
 	theaterUDP := udp.LocalAddr().(*net.UDPAddr).AddrPort()
 

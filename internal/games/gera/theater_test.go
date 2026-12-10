@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/connectivity"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/fesl"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/service"
 )
 
 // theaterClient is a theater TCP connection used in tests.
@@ -205,7 +205,7 @@ func TestTheaterHostAndJoin(t *testing.T) {
 		tcpDone <- aries.ServeWithOptions(ctx, ln, s.theater, aries.ServeOptions{IdleTimeout: time.Minute})
 	}()
 	go func() {
-		udpDone <- connectivity.ServeUDP(ctx, udp, func(from netip.AddrPort, data []byte) {
+		udpDone <- service.ServeUDP(ctx, udp, func(from netip.AddrPort, data []byte) {
 			s.theater.handleEcho(udp, from, data)
 		})
 	}()
