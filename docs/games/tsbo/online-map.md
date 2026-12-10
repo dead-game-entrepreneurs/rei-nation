@@ -25,7 +25,7 @@ separate LAN devices; see [status](#status).
 | ProtoMangle fallback connecting the consoles directly (no relay) | ✅ visit played under `auto` on a LAN |
 | Direct attempt with a PCSX2 Sockets-mode host | ❌ cannot connect: Sockets mode drops UDP from addresses the console has not sent to, and the host only listens; the fallback takes over |
 | `auto` relay between public addresses | 🧪 relay admission test only; no lobby or PCSX2 test |
-| Same-router PCSX2 Sockets pairs through the relay | 🧪 synthetic tests; `addr` value seen on PCSX2 |
+| Same-router PCSX2 Sockets pairs through the relay | ✅ visit played on the production server from one home network |
 | Relayed voice on UDP 6000 | 🧪 synthetic tests; no headset tested |
 | Physical consoles | Not yet tested |
 | Room creation (`room`) | Unanswered, as in Breakin-In |
@@ -140,9 +140,12 @@ different public ports. For a same-address pair without two LAN addresses (in
   two sides and forward between them.
 
 Seen on PCSX2: both Sockets-mode clients sent `addr ADDR=192.0.2.100` with
-their lobby TCP source port as `PORT`. The same-router relay is covered only by
-synthetic tests, because it needs both emulators to reach the server from one
-public address.
+their lobby TCP source port as `PORT`. On 2026-12-10 two such emulators on one
+home network played a visit through the production server under `auto`. The
+lobby chose the relay, and a packet count on the server showed both consoles
+sending from the same public address on different router ports (one mapped to
+3658, the other to 1043) to UDP 10901. The relay forwarded each stream to the
+other.
 
 Under `always`, `+ses` sends the direct attempt to the unrouted TEST-NET-1
 address rather than this server. The server's UDP 3658 can carry NASCAR's race
@@ -169,7 +172,10 @@ got `success` with the other's LAN address and port 3658 within a second.
 Game traffic then ran directly between the two 3658 ports, about 15–20 packets
 a second each way. When one Sim quit the visit, the other reported a lost
 connection.
-Synthetic only: relay forwarding for voice and same-router
-pairs, and relay admission for public addresses under `auto`. No test yet
-selects the relay in `auto` through the lobby, since loopback peers are not
-public addresses.
+
+Same-router relay under `auto` on the production server, 2026-12-10: see
+[Consoles behind one router](#consoles-behind-one-router). This was the first
+relay selection through the lobby under `auto`.
+
+Synthetic only: relay forwarding for voice, and `auto` relay between two
+different public addresses (the direct attempt failing across the Internet).
