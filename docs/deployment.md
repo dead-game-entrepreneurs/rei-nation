@@ -71,7 +71,10 @@ could then not recreate the schema.
 2. In `.env`, set `COMPOSE_PROFILES=` (empty), set
    `REI_NATION_DATABASE_URL=postgres://eanation@127.0.0.1:55430/eanation?sslmode=disable`
    (with your server's address and port), and set `POSTGRES_PASSWORD` to the
-   role's password. Keep the password out of the URL: the server adds
+   role's password. `sslmode=disable` is only for a server on loopback, like
+   the shared server on `127.0.0.1:55430`. For any other host, use an encrypted
+   path: `sslmode=verify-full` with `sslrootcert` naming the server's CA, or a
+   tunnel. Keep the password out of the URL: the server adds
    `POSTGRES_PASSWORD` to a URL that names no password, and the dump client
    passes it as `PGPASSWORD`.
 3. `docker compose up -d --wait` starts only the server, which migrates the
@@ -91,11 +94,15 @@ healthy on the restored data:
 ```sh
 cd ~/rei-nation && bash -euo pipefail <<'MOVE'
 exec 9>deploy.lock && flock 9    # no deployment can start meanwhile
+exec 8>backup.lock && flock 8    # nor the daily backup
 compose() { REI_NATION_IMAGE=rei-nation:production docker compose --env-file .env "$@"; }
 test ! -e recovery-required      # a pending recovery comes first
 grep -q '^COMPOSE_PROFILES=' .env || export COMPOSE_PROFILES=postgres
 compose stop rei-nation < /dev/null
-(umask 077 && compose exec -T postgres pg_dump -U eanation -d eanation -Fc < /dev/null > move.dump)
+if ! (umask 077 && compose exec -T postgres pg_dump -U eanation -d eanation -Fc < /dev/null > move.dump); then
+  compose up -d --no-build --wait --wait-timeout 90 rei-nation < /dev/null   # nothing switched yet
+  exit 1
+fi
 unset COMPOSE_PROFILES
 echo "move to external database: restore $PWD/move.dump or put .env.bundled back" > recovery-required
 cp .env .env.bundled && mv .env.external .env
@@ -106,10 +113,15 @@ rm -f recovery-required          # allow deployments again, only once healthy
 MOVE
 ```
 
-If a step after the switch fails, `recovery-required` keeps deployments
-blocked: either finish the restore into the external database and start the
-production image, or put `.env.bundled` back and start the bundled release,
-then remove the marker. Elsewhere, run the same commands without the lock and
+If a step after the switch fails, `recovery-required` keeps deployments and
+daily backups blocked. Check whether the server came up on the external
+database (`docker compose ps rei-nation`, `/healthz`):
+
+- If it started, it may have accepted writes there, so keep the external
+  database: confirm it is healthy and remove the marker.
+- If it never started, the external database holds at most the restored dump.
+  Either finish the restore and start the production image, or put
+  `.env.bundled` back and start the bundled release, then remove the marker. Elsewhere, run the same commands without the lock and
 the marker, and without `REI_NATION_IMAGE` and `--no-build`, so Compose uses
 your own image. The bundled volume stays until you remove it. The deploy and backup scripts
 refuse an `.env` that sets `REI_NATION_DATABASE_URL` while the `postgres`
@@ -184,11 +196,18 @@ and an upgraded database cannot go back to an older release. Before upgrading
 by hand, stop the server and take a backup; to roll back, restore it before
 starting the older release.
 
+With the bundled database:
+
 ```sh
 docker compose stop rei-nation
-docker compose exec -T postgres pg_dump -U eanation -Fc eanation > rei-nation-backup.dump
-# With an external database:
-docker compose run --rm --no-deps -T pg-client 'exec pg_dump -d "$REI_NATION_DATABASE_URL" -Fc' > rei-nation-backup.dump
+(umask 077 && docker compose exec -T postgres pg_dump -U eanation -Fc eanation > rei-nation-backup.dump)
+```
+
+With an external database:
+
+```sh
+docker compose stop rei-nation
+(umask 077 && docker compose run --rm --no-deps -T pg-client 'exec pg_dump -d "$REI_NATION_DATABASE_URL" -Fc' > rei-nation-backup.dump)
 ```
 
 Keep backups out of the checkout with mode 0700/0600, and copy them off-host.
@@ -214,7 +233,9 @@ scripts dump the bundled database when the deployed `compose.yaml` lists the
   (installed as `~/rei-nation/bin/backup`, run at 03:37 UTC by
   `/etc/cron.d/rei-nation-backup`, logging to `~/rei-nation/backup.log`) writes
   a verified dump to `~/rei-nation/backups/<UTC time>/eanation.dump` and keeps
-  fourteen.
+  fourteen. It skips the run and exits with an error while
+  `~/rei-nation/recovery-required` exists, so a database in doubt never adds
+  a dump or rotates good ones out.
 
 To restore after a failed migration, use the pre-deploy dump the failed
 deployment printed (a daily dump may postdate the migration):

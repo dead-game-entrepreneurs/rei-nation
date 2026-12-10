@@ -7,6 +7,12 @@ root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 install -d -m 0700 "$root/backups"
 exec 9>"$root/backup.lock"
 flock -n 9 || exit 0
+# A pending recovery (failed deployment or database move) leaves the target in
+# doubt; keep the existing dumps rather than add one of the wrong database.
+if [[ -e $root/recovery-required ]]; then
+  printf 'Recovery pending; not backing up: %s\n' "$(cat "$root/recovery-required")" >&2
+  exit 1
+fi
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 staging=$(mktemp -d "$root/backups/.partial.XXXXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
