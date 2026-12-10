@@ -71,8 +71,8 @@ identify which routes have been verified.
 ## Verify
 
 `scripts/go` runs the Go version pinned in [go.mod](go.mod) in Docker (a local
-Go of that version works too). CI (`.github/workflows/go.yml`) runs the
-equivalent of:
+Go of that version works too). CI (`.github/workflows/ci.yml`, "Test and audit")
+runs the equivalent of:
 
 ```sh
 scripts/go fmt ./...                # CI fails on: gofmt -l cmd internal tests
@@ -80,6 +80,8 @@ scripts/go vet ./...
 scripts/go mod tidy -diff
 scripts/test-postgres -race ./...   # disposable PostgreSQL; every test, including database-backed ones
 scripts/go build -o bin/rei-nation ./cmd/rei-nation
+python3 tools/publication_audit.py --git
+python3 -m unittest discover -s tools -p 'test_*.py'
 scripts/test-integration.sh         # Linux with Docker, OpenSSL and a local Go with cgo
 ```
 
@@ -110,6 +112,9 @@ tickets, key material and frame bodies never are. One `info` line per
 meaningful event; frames and per-request detail at `debug`.
 
 Docs, tests and fixtures use only documentation addresses (192.0.2.0/24,
-198.51.100.0/24, 203.0.113.0/24) and loopback. Never commit `.env` files,
+198.51.100.0/24, 203.0.113.0/24) and loopback; the publication audit rejects
+other IPv4 addresses (tests may use private ones), real email addresses,
+home-directory paths and key material. Its `--git` mode reads only tracked and
+staged files, so `git add` new files first. Never commit `.env` files,
 credentials, database contents or dumps, packet captures, logs, disc images or
 decompiler output. Review the staged file list before publishing.

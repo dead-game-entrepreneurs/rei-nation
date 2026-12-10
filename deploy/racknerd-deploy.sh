@@ -3,7 +3,7 @@
 # command /usr/local/sbin/rei-nation-deploy. Reads `git archive` of <revision> on stdin.
 set -euo pipefail
 
-root=/home/logan/rei-nation
+root="$(getent passwd "$(id -un)" | cut -d: -f6)/rei-nation"
 command=${SSH_ORIGINAL_COMMAND:-}
 revision=${command#deploy }
 if [[ $command != "deploy $revision" || ! $revision =~ ^[0-9a-f]{40}$ ]]; then

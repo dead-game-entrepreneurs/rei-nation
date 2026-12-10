@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Daily private PostgreSQL backup, installed as /home/logan/rei-nation/bin/backup and run by
+# Daily private PostgreSQL backup, installed as ~/rei-nation/bin/backup and run by
 # /etc/cron.d/rei-nation-backup. Keeps the fourteen newest verified dumps.
 set -euo pipefail
 umask 077
