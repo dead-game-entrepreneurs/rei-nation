@@ -36,6 +36,9 @@ type TSFP struct {
 	RelayTokens, RelayCertFile, RelayKeyFile string
 }
 
+// defaultGames runs every registered title when REI_NATION_GAMES is unset.
+const defaultGames = "nascar04,gera,tsfp,tsbo"
+
 func lookup(getenv func(string) string) func(key, fallback string) string {
 	return func(key, fallback string) string {
 		if value := getenv(key); value != "" {
@@ -85,7 +88,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	if c.PublicIP, err = netip.ParseAddr(env("REI_NATION_PUBLIC_IP", c.Bind.String())); err != nil {
 		return c, errors.New("invalid REI_NATION_PUBLIC_IP")
 	}
-	c.Games, c.Relay, c.RelayDir = env("REI_NATION_GAMES", "nascar04,tsfp"), env("REI_NATION_RELAY", "auto"), getenv("REI_NATION_GERA_RELAY_DIR")
+	c.Games, c.Relay, c.RelayDir = env("REI_NATION_GAMES", defaultGames), env("REI_NATION_RELAY", "auto"), getenv("REI_NATION_GERA_RELAY_DIR")
 	if force := getenv("REI_NATION_GERA_RELAY_FORCE"); force != "" {
 		c.RelayForce = strings.Split(force, ",")
 	}
