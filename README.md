@@ -215,6 +215,52 @@ docker compose stop rei-nation
 docker compose exec -T postgres pg_dump -U eanation -Fc eanation > rei-nation-backup.dump
 ```
 
+### Production backups
+
+The RackNerd deployment backs up PostgreSQL the same way Tubisoft does:
+
+- **Before every deployment**, [`deploy/racknerd-deploy.sh`](deploy/racknerd-deploy.sh)
+  (installed as `/usr/local/sbin/rei-nation-deploy`) stops the server, so no
+  write lands after the dump, and dumps the database with the still-deployed
+  `compose.yaml` into
+  `~/rei-nation/backups/pre-deploy-<UTC time>-<revision>/eanation.dump`,
+  checks the archive is readable, and prints the path. It keeps the ten newest
+  after a successful deployment; a failed dump restarts the deployed release. If
+  a failed deployment has no healthy rollback, it writes `~/rei-nation/recovery-required` naming the dump
+  and refuses further deployments until an operator removes it.
+- **Daily**, [`deploy/racknerd-backup.sh`](deploy/racknerd-backup.sh)
+  (installed as `~/rei-nation/bin/backup`, run at 03:37 UTC by
+  `/etc/cron.d/rei-nation-backup`, logging to `~/rei-nation/backup.log`) writes
+  a verified dump to `~/rei-nation/backups/<UTC time>/eanation.dump` and keeps
+  fourteen.
+
+Backups stay on the host with mode 0700/0600; copy them off-host as well. To
+restore after a failed migration, use the pre-deploy dump the failed
+deployment printed (a daily dump may postdate the migration):
+
+```sh
+dump=backups/pre-deploy-<UTC time>-<revision>/eanation.dump  # from the deploy's output
+cd ~/rei-nation && bash -euo pipefail -s "$dump" <<'RESTORE'
+# A child shell: the lock and any failure end with it.
+dump=$1
+exec 9>deploy.lock && flock 9    # no deployment can start meanwhile
+compose() { docker compose --env-file .env "$@"; }
+compose exec -T postgres pg_restore --list < "$dump" > /dev/null   # check before dropping
+compose stop rei-nation < /dev/null
+# exec reads stdin, which here is this script: give each exec its own input.
+compose exec -T postgres dropdb -U eanation --if-exists eanation < /dev/null
+compose exec -T postgres createdb -U eanation eanation < /dev/null
+compose exec -T postgres pg_restore -U eanation -d eanation --no-owner \
+  --exit-on-error --single-transaction < "$dump"
+REI_NATION_IMAGE=rei-nation:rollback compose up -d --no-build --wait --wait-timeout 90 rei-nation
+rm -f recovery-required          # allow deployments again, only once healthy
+RESTORE
+```
+
+Start the release that matches the dump (`rei-nation:rollback` is the image
+that ran before the failed deployment, and `compose.yaml` was already put
+back).
+
 ### Migrating an original TSFP server
 
 The SQLite importer preserves account IDs, legacy passwords, personas,
@@ -262,7 +308,7 @@ Run `scripts/test-integration.sh` on Linux with Docker, OpenSSL and a local inst
 Pushes to `main` deploy both the server and remote TSFP relay only after the
 verification and integration jobs pass. Deployment credentials live in the
 protected `production` GitHub environment, never in the public repository.
-An organization administrator must approve each production job. The SSH key is
+Deploys run without manual approval; the environment only limits them to `main`. The SSH key is
 also restricted on each host to the matching script under `deploy/`.
 
 Title adapters live under `internal/games/<key>` and compose the shared
