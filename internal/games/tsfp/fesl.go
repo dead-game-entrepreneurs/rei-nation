@@ -132,6 +132,10 @@ func (f *fesl) Handle(ctx context.Context, c *aries.Client, in aries.Frame) {
 		return
 	}
 	if ready {
+		// The transaction name only; field values can hold passwords and keys.
+		if log := c.Log(); log.Enabled(ctx, slog.LevelDebug) {
+			log.Debug("fesl request", "service", in.Tag, "txn", fields(in)["TXN"])
+		}
 		for _, out := range f.respond(ctx, s, in) {
 			c.Send(out)
 		}
@@ -148,7 +152,6 @@ func (f *fesl) Disconnected(c *aries.Client) {
 		_ = f.ranking.ClearTSFPStatReceipts(ctx, s.rankConnection)
 		cancel()
 	}
-	f.log.Info("TSFP FESL client disconnected", "conn", c.ID(), "reason", c.CloseReason())
 }
 
 func (f *fesl) resetRankConnection(ctx context.Context, s *feslSession, active bool) {

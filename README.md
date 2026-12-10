@@ -197,6 +197,14 @@ GoldenEye has its own optional relay, `cmd/rei-relay`. Register a node with
 read-only. `REI_NATION_GERA_RELAY_FORCE` lists personas that always join through
 a relay. See [GoldenEye Internet play](docs/games/gera/internet-play.md#relay).
 
+### Logs
+
+The server logs JSON to stderr (`docker compose logs -f rei-nation`). Set
+`REI_NATION_LOG_LEVEL=debug` in `.env` to troubleshoot: it adds every Aries
+frame header and FESL transaction name, never field values or message text.
+Raise `REI_NATION_LOG_MAX_SIZE` and `REI_NATION_LOG_MAX_FILES` with it so Docker
+keeps enough history. See [logging](docs/logging.md) for levels and fields.
+
 ### Messenger and account recovery
 
 If the game's fast sign-in restores the lobby but Messenger still errors, sign out of EA Online and sign back in to rerun the game's Messenger startup.

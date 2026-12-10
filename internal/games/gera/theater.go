@@ -143,7 +143,6 @@ func (h *theater) Disconnected(c *aries.Client) {
 	h.mu.Unlock()
 	sendRemovals(notices)
 	h.sendKicks(kicks, "disconnected")
-	h.srv.opts.Log.Info("theater client disconnected", "conn", c.ID(), "reason", c.CloseReason())
 }
 
 // kick is a KICK notice owed to a host for a guest that left.

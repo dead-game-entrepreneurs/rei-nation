@@ -104,9 +104,10 @@ changes, and keep the [architecture](docs/architecture.md) and
 examples in `configs/` with documentation addresses. Keep synthetic test
 coverage separate from behavior verified on PCSX2 or hardware.
 
-Logs show client IPs and account and persona names on purpose; never log
-passwords, message text, session keys, tickets or key material. Use connection
-IDs, command names and status codes.
+Logging follows [docs/logging.md](docs/logging.md): client IPs and account and
+persona names are logged on purpose; passwords, message text, session keys,
+tickets, key material and frame bodies never are. One `info` line per
+meaningful event; frames and per-request detail at `debug`.
 
 Docs, tests and fixtures use only documentation addresses (192.0.2.0/24,
 198.51.100.0/24, 203.0.113.0/24) and loopback. Never commit `.env` files,

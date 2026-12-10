@@ -126,7 +126,6 @@ func (h *messenger) Disconnected(c *aries.Client) {
 	p := h.sessions[c]
 	delete(h.sessions, c)
 	h.mu.Unlock()
-	h.srv.opts.Log.Info("messenger client disconnected", "conn", c.ID(), "reason", c.CloseReason())
 	// Republish the newest remaining ready presence, or offline when none is left.
 	if p != nil && p.authed && p.ready && h.srv.social != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
@@ -211,7 +210,7 @@ func (h *messenger) logRequest(c *aries.Client, m fesl.Message) {
 			fields[k] = v
 		}
 	}
-	h.srv.opts.Log.Info("messenger request", "conn", c.ID(), "kind", m.Service, "code", m.Code, "fields", fields)
+	h.srv.opts.Log.Debug("messenger request", "conn", c.ID(), "kind", m.Service, "code", m.Code, "fields", fields)
 }
 
 // withoutStore answers a server running without a database: the player can

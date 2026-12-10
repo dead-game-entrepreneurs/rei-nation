@@ -44,7 +44,7 @@ func (s *server) handleRank(ctx context.Context, c *aries.Client, m fesl.Message
 		c.Send(fesl.Reply(m, m.TXN, fesl.Field{Key: "sessionId", Value: strconv.FormatUint(uint64(a.rankSession), 10)}))
 		return
 	case "startreport", "endreport", "addgameinfo":
-		s.opts.Log.Info("rank request", "conn", c.ID(), "txn", m.TXN, "persona_id", a.personaID)
+		s.opts.Log.Debug("rank request", "conn", c.ID(), "txn", m.TXN, "persona_id", a.personaID)
 		c.Send(fesl.Reply(m, m.TXN))
 		return
 	case "updatestats", "getstats", "getrankedstats", "gettopn", "gettopnandstats":
@@ -193,7 +193,7 @@ func (s *server) personaStats(ctx context.Context, c *aries.Client, m fesl.Messa
 	if owner == 0 {
 		owner = int(a.personaID)
 	}
-	s.opts.Log.Info("rank read", "conn", c.ID(), "txn", m.TXN, "owner_type", kind, "keys", keys)
+	s.opts.Log.Debug("rank read", "conn", c.ID(), "txn", m.TXN, "owner_type", kind, "keys", keys)
 	if kind != ownerPersona {
 		c.Send(fesl.Reply(m, m.TXN, fesl.Field{Key: "stats.[]", Value: "0"}))
 		return
@@ -226,7 +226,7 @@ func (s *server) topStats(ctx context.Context, c *aries.Client, m fesl.Message, 
 		return
 	}
 	first = max(first, 1)
-	s.opts.Log.Info("rank board", "conn", c.ID(), "txn", m.TXN, "key", key, "min_rank", first, "max_rank", last, "extra", extra)
+	s.opts.Log.Debug("rank board", "conn", c.ID(), "txn", m.TXN, "key", key, "min_rank", first, "max_rank", last, "extra", extra)
 	if kind != ownerPersona || last < first {
 		c.Send(fesl.Reply(m, m.TXN, fesl.Field{Key: "stats.[]", Value: "0"}))
 		return

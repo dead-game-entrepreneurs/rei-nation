@@ -143,7 +143,9 @@ func Run(ctx context.Context, o Options, selected []title.Definition, store Stor
 			if t.def.Serve != nil {
 				return t.def.Serve(ctx, t.ln, handler)
 			}
-			return aries.Serve(ctx, t.ln, handler)
+			transport := aries.HeartbeatTransport("~png")
+			transport.Log, transport.Listener = t.env.Log, "main"
+			return aries.ServeTransport(ctx, t.ln, handler, transport)
 		})
 		runners = append(runners, handler.Services()...)
 		log.Info("title listeners ready", "game", t.def.Info.Key, "bind", t.ln.Addr(), "public_ip", o.PublicIP)

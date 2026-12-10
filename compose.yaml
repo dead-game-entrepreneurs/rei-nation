@@ -31,6 +31,7 @@ services:
       REI_NATION_BIND: ${REI_NATION_BIND:-0.0.0.0}
       REI_NATION_PUBLIC_IP: ${REI_NATION_PUBLIC_IP:?set REI_NATION_PUBLIC_IP in .env}
       REI_NATION_HEALTH_PORT: ${REI_NATION_HEALTH_PORT:-8086}
+      REI_NATION_LOG_LEVEL: ${REI_NATION_LOG_LEVEL:-info}
       REI_NATION_RELAY: ${REI_NATION_RELAY:-auto}
       REI_NATION_GERA_RELAY_DIR: ${REI_NATION_GERA_RELAY_DIR:-}
       REI_NATION_GERA_RELAY_FORCE: ${REI_NATION_GERA_RELAY_FORCE:-}
@@ -58,8 +59,8 @@ services:
     logging:
       driver: json-file
       options:
-        max-size: "10m"
-        max-file: "3"
+        max-size: "${REI_NATION_LOG_MAX_SIZE:-10m}"
+        max-file: "${REI_NATION_LOG_MAX_FILES:-3}"
 
 volumes:
   postgres:

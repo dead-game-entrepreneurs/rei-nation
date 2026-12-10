@@ -70,7 +70,7 @@ func (s *server) saveRegistration(ctx context.Context, name string, m fesl.Messa
 // waits on its request.
 func (s *server) getAccount(ctx context.Context, c *aries.Client, m fesl.Message) {
 	a := s.session(c)
-	s.opts.Log.Info("acct GetAccount", "conn", c.ID(), "fields", requestFieldNames(m))
+	s.opts.Log.Debug("acct GetAccount", "conn", c.ID(), "fields", requestFieldNames(m))
 	if a.id == 0 {
 		s.acctError(c, m, errNotAuthenticated)
 		return
@@ -117,7 +117,7 @@ func (s *server) getAccount(ctx context.Context, c *aries.Client, m fesl.Message
 // mail preferences, and a new password when the current one is given.
 func (s *server) updateAccount(ctx context.Context, c *aries.Client, m fesl.Message) {
 	a := s.session(c)
-	s.opts.Log.Info("acct "+m.TXN, "conn", c.ID(), "fields", requestFieldNames(m))
+	s.opts.Log.Debug("acct "+m.TXN, "conn", c.ID(), "fields", requestFieldNames(m))
 	if a.id == 0 {
 		s.acctError(c, m, errNotAuthenticated)
 		return
