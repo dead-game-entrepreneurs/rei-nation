@@ -398,7 +398,7 @@ func TestMessengerFriends(t *testing.T) {
 
 	// A request shows as outgoing to the sender and incoming to the target.
 	// Roster notifications go out before the acknowledgement.
-	a.send("RADM", fesl.Field{Key: "USER", Value: "Goldfinger@messaging.ea.com"})
+	a.send("RADM", fesl.Field{Key: "USER", Value: "Goldfinger@" + msgDomain})
 	expectField(t, a.next("RNOT"), "ATTR", "T")
 	a.next("RADM")
 	rnot := b.next("RNOT")

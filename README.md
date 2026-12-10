@@ -13,7 +13,7 @@
   <img alt="Go" src="https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white">
   <img alt="Docker Compose" src="https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white">
   <img alt="PlayStation 2" src="https://img.shields.io/badge/PlayStation%202-online-003791?logo=playstation&logoColor=white">
-  <a href="https://github.com/dead-game-entrepreneurs/rei-nation/actions/workflows/go.yml"><img alt="Go tests" src="https://github.com/dead-game-entrepreneurs/rei-nation/actions/workflows/go.yml/badge.svg"></a>
+  <a href="https://github.com/dead-game-entrepreneurs/rei-nation/actions/workflows/ci.yml"><img alt="Test and audit" src="https://github.com/dead-game-entrepreneurs/rei-nation/actions/workflows/ci.yml/badge.svg"></a>
 </p>
 
 <p align="center">
@@ -304,8 +304,15 @@ scripts/go vet ./...
 scripts/go mod tidy -diff
 scripts/test-postgres -race ./...
 scripts/go build -o bin/rei-nation ./cmd/rei-nation
+python3 tools/publication_audit.py --git
+python3 -m unittest discover -s tools -p 'test_*.py'
 scripts/test-integration.sh
 ```
+
+The publication audit reads tracked and staged files, so `git add` new files
+first. It rejects key material, home-directory paths, real email addresses and
+network addresses outside the documentation ranges (tests may also use private
+ones), and prints locations without the matched values.
 
 `scripts/go test ./...` is a quick run that skips the PostgreSQL-backed
 tests. `scripts/test-postgres` starts a disposable PostgreSQL container and
@@ -314,7 +321,8 @@ runs every test against it; pass `go test` arguments to narrow it.
 Run `scripts/test-integration.sh` on Linux with Docker, OpenSSL and a local install of the go.mod Go version with cgo (it runs the host's `go test -race`) to test NASCAR's deployed sockets and TSFP's PostgreSQL-backed service flows in a disposable Compose project. It binds the test stack to loopback. `REI_NATION_TEST_BIND`, `REI_NATION_TEST_PG_PORT`, and `REI_NATION_TEST_HEALTH_PORT` can move the test listeners if their defaults are already in use.
 
 Pushes to `main` deploy both the server and remote TSFP relay only after the
-verification and integration jobs pass. Deployment credentials live in the
+"Test and audit" workflow passes, and only while that revision is still the tip
+of `main` (a newer push deploys itself). Deployment credentials live in the
 protected `production` GitHub environment, never in the public repository.
 Deploys run without manual approval; the environment only limits them to `main`. The SSH key is
 also restricted on each host to the matching script under `deploy/`.

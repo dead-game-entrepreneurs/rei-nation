@@ -1,8 +1,11 @@
 name: Deploy
 
+# Deploys each push to main to RackNerd once "Test and audit" has passed on it. The deploy
+# key may only run /usr/local/sbin/rei-nation-deploy, which builds the revision, takes a
+# pg_dump, and rolls back if the new service does not become healthy (README).
 on:
   workflow_run:
-    workflows: [Go]
+    workflows: [Test and audit]
     types: [completed]
     branches: [main]
 
@@ -24,13 +27,33 @@ jobs:
     env:
       DEPLOY_REVISION: ${{ github.event.workflow_run.head_sha }}
     steps:
-      - uses: actions/checkout@v4
+      # Concurrency serializes deployments but not commit order: a push whose CI finishes after a
+      # newer push's would otherwise replace it. Deploy only the current tip of main; the newer
+      # push deploys itself when its own CI passes.
+      - name: Skip a revision that is no longer the tip of main
+        id: fresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$tip" = "$DEPLOY_REVISION" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping $DEPLOY_REVISION: main is now at $tip"
+          fi
+      - if: steps.fresh.outputs.current == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
-      - uses: actions/setup-go@v6
+          persist-credentials: false
+      - if: steps.fresh.outputs.current == 'true'
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
       - name: Configure restricted deployment key
+        if: steps.fresh.outputs.current == 'true'
         env:
           DEPLOY_KEY: ${{ secrets.REI_NATION_DEPLOY_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.REI_NATION_KNOWN_HOSTS }}
@@ -42,6 +65,7 @@ jobs:
           printf '%s\n' "$DEPLOY_KEY" > "$HOME/.ssh/rei-nation-deploy"
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
       - name: Deploy server to RackNerd
+        if: steps.fresh.outputs.current == 'true'
         env:
           DEPLOY_HOST: ${{ secrets.REI_NATION_RACK_HOST }}
           DEPLOY_USER: ${{ secrets.REI_NATION_RACK_USER }}
@@ -52,6 +76,7 @@ jobs:
             -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
             "deploy $DEPLOY_REVISION"
       - name: Build relay package
+        if: steps.fresh.outputs.current == 'true'
         run: |
           set -euo pipefail
           install -d dist
@@ -60,6 +85,7 @@ jobs:
           tar -C dist -cf relay.tar tsfp-relay tsfp-relay.service
           sha256sum relay.tar | cut -d' ' -f1 > relay.tar.sha256
       - name: Deploy relay1
+        if: steps.fresh.outputs.current == 'true'
         env:
           DEPLOY_HOST: ${{ secrets.REI_NATION_RELAY_HOST }}
           DEPLOY_USER: ${{ secrets.REI_NATION_RELAY_USER }}

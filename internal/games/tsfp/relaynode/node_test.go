@@ -33,7 +33,7 @@ func TestAllowedIPv4(t *testing.T) {
 	for _, address := range []string{"10.0.0.1", "100.64.0.1", "127.0.0.1", "192.0.2.1", "198.51.100.1"} {
 		require.False(t, allowedIPv4(netip.MustParseAddr(address), false), "accepted non-public address %s", address)
 	}
-	require.True(t, allowedIPv4(netip.MustParseAddr("8.8.8.8"), false), "rejected public IPv4 address")
+	require.True(t, allowedIPv4(netip.MustParseAddr("8.8.8.8"), false), "rejected public IPv4 address") // publication-audit: public address
 }
 
 func TestFailedRoomAddReleasesPorts(t *testing.T) {
