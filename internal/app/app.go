@@ -102,9 +102,8 @@ func DatabaseURL(getenv func(string) string) (string, error) {
 	return u.String(), nil
 }
 
-// Select validates the addresses and returns the registered titles named in
-// Games, in that order. Ports may not overlap, except that every title using
-// the demangler shares its port.
+// Select returns the registered titles named in Games, in order, refusing
+// overlapping ports except the demangler port its users share.
 func (c Config) Select(registry []title.Definition) ([]title.Definition, error) {
 	if !c.Bind.Is4() || !c.PublicIP.Is4() || c.PublicIP.IsUnspecified() ||
 		c.PublicIP.IsMulticast() || c.PublicIP == netip.MustParseAddr("255.255.255.255") || c.HealthPort == 0 {

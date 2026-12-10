@@ -38,9 +38,8 @@ type Options struct {
 	Env title.Env
 }
 
-// Run binds the health endpoint, the shared services the selected titles
-// compose and every title listener, then serves them all. A bind failure
-// releases everything bound so far.
+// Run binds health, shared-service and title listeners, then serves them all.
+// A bind failure releases everything bound so far.
 func Run(ctx context.Context, o Options, selected []title.Definition, store Store, log *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

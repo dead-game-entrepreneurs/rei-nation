@@ -44,9 +44,8 @@ func migrationList() ([]migration, error) {
 	return list, nil
 }
 
-// migrate applies pending migrations up to target (all when target is 0) and
-// their version records in one transaction. A database migrated by a newer
-// binary is refused rather than run against an older schema.
+// migrate applies pending migrations up to target (0 for all) in one
+// transaction, refusing a database migrated by a newer binary.
 func migrate(ctx context.Context, pool *pgxpool.Pool, target int) error {
 	list, err := migrationList()
 	if err != nil {

@@ -1,6 +1,5 @@
-// Package service holds what shared services and title runtimes run on: the
-// long-running Runner and the UDP and HTTP serving loops. Each shared service
-// lives in its own subpackage.
+// Package service holds the Runner type and serving loops that shared
+// services (one per subpackage) and title runtimes use.
 package service
 
 import (

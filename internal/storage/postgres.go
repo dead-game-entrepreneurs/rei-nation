@@ -1,7 +1,5 @@
-// Package storage owns the PostgreSQL state of every title. Accounts,
-// personas, profiles, friends and blocks are shared by all titles; stats,
-// reports, mail and title content are kept per title. The schema lives in
-// embedded migrations under migrations/.
+// Package storage owns the PostgreSQL state and migrations of every title; see
+// docs/architecture.md#shared-accounts for what is shared and what is not.
 package storage
 
 import (

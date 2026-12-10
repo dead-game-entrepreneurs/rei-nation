@@ -1,7 +1,5 @@
-// Package demangler is the shared ProtoMangle service on port 3658: DirtySock
-// clients ask it for a peer's address and probe it over UDP so it can observe
-// their NAT mappings. Titles admit the pairs that may look each other up.
-// See docs/services/demangler.md.
+// Package demangler is the shared ProtoMangle peer introduction service on
+// port 3658; see docs/services/demangler.md.
 package demangler
 
 import (
@@ -38,9 +36,8 @@ type Options struct {
 	UDP      *net.UDPConn
 }
 
-// Service answers ProtoMangle lookups and probes for pairs admitted by titles.
-// Advertised peers come from observed UDP endpoints. Clients hardcode the port,
-// so every title in the process shares one Service.
+// Service answers lookups and probes for pairs admitted by titles. Clients
+// hardcode the port, so every title in the process shares one Service.
 type Service struct {
 	publicIP netip.Addr
 	log      *slog.Logger

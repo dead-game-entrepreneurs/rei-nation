@@ -16,9 +16,11 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Check formatting
-        run: test -z "$(gofmt -l cmd internal)"
-      - run: go test -race ./...
+        run: test -z "$(gofmt -l cmd internal tests)"
       - run: go vet ./...
+      - run: go mod tidy -diff
+      - name: Test with a disposable PostgreSQL
+        run: scripts/test-postgres -race ./...
       - run: go build -o /tmp/rei-nation ./cmd/rei-nation
 
   integration:
