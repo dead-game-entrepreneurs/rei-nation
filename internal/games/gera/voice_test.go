@@ -49,7 +49,7 @@ func TestTheaterAdmitsVoicePairs(t *testing.T) {
 		<-done
 	}()
 	admitted := func(session string) bool {
-		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=10.0.0.5&myPort=6000&version=1.0", nil)
+		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=192.0.2.5&myPort=6000&version=1.0", nil)
 		r.RemoteAddr = "127.0.0.1:4242"
 		r.AddCookie(&http.Cookie{Name: "sessionID", Value: session})
 		w := httptest.NewRecorder()
@@ -131,4 +131,34 @@ func TestVoiceCountsUnseatedHostAndReplacedSeats(t *testing.T) {
 		s.theater.seat(g, 1, &gamePlayer{uid: 1, ip: "127.0.0.1"})
 	}
 	require.Len(t, guest.voice, 1, "guest voice pairs after host seat replacements")
+}
+
+// A pair a guest took while the host was unseated ends when the seated host
+// leaves, as it does when the host was seated first.
+func TestHostSeatDepartureEndsPairsTakenBeforeSeating(t *testing.T) {
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	mangle := demangler.New(demangler.Options{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: quiet})
+	s := Definition(false).New(title.Env{PublicIP: netip.MustParseAddr("192.0.2.10"), Log: quiet,
+		Store: newMemStore(), Demangler: mangle}).(*server)
+	lookup := func(ip string) string {
+		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=192.0.2.5&myPort=6000&version=1.0", nil)
+		r.RemoteAddr = ip + ":4242"
+		r.AddCookie(&http.Cookie{Name: "sessionID", Value: voiceSessionID(1, 2)})
+		w := httptest.NewRecorder()
+		mangle.ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	g := &hostedGame{gid: 1, hostIP: "198.51.100.1", host: identity{personaID: 1}, players: map[int]*gamePlayer{}}
+	guest := &gamePlayer{uid: 2, ip: "198.51.100.2"}
+	s.theater.seat(g, 2, guest)
+	require.Contains(t, guest.voice, (*gamePlayer)(nil), "unseated host pair")
+	host := &gamePlayer{uid: 1, ip: "198.51.100.1"}
+	s.theater.seat(g, 1, host)
+	require.NotContains(t, guest.voice, (*gamePlayer)(nil), "the seated host took over the pair")
+	require.Contains(t, lookup("198.51.100.2"), "status=probe", "the pair survives the hand-over")
+
+	releaseVoice(host)
+	delete(g.players, 1)
+	require.Empty(t, guest.voice)
+	require.Equal(t, "status=failure\n", lookup("198.51.100.2"), "the departed host's pair is gone")
 }

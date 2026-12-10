@@ -26,6 +26,9 @@ type messenger struct {
 	log      *slog.Logger
 	// hub shares presence with the other titles; nil keeps it local.
 	hub *presence.Hub
+	// pushMu orders presence pushes, so a slow roster read cannot send an
+	// older status after a newer one.
+	pushMu sync.Mutex
 }
 
 type buddySession struct {
@@ -266,6 +269,10 @@ func (m *messenger) online(id int64, ready bool) []*aries.Client {
 func (m *messenger) presence(id int64) (map[string]string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.presenceLocked(id)
+}
+
+func (m *messenger) presenceLocked(id int64) (map[string]string, bool) {
 	var latest uint64
 	var presence map[string]string
 	for c, s := range m.clients {
@@ -438,30 +445,42 @@ func (m *messenger) rosterNotice(to int64, other storage.Persona, change, attr s
 // publishPresence shares self's presence here with the other titles and
 // pushes what its friends should now see.
 func (m *messenger) publishPresence(ctx context.Context, self storage.Persona) {
-	fields, online := m.presence(self.ID)
+	m.mu.Lock()
+	fields, online := m.presenceLocked(self.ID)
 	if !online {
 		fields = nil
 	}
 	m.hub.Set(gameKey, self.Name, fields)
+	m.mu.Unlock()
 	m.pushPresence(ctx, self)
 }
 
 // remotePresence follows a persona's presence in another title while it has
-// none here.
-func (m *messenger) remotePresence(name string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+// none here. The name comes from storage, so it skips the wire-name check.
+func (m *messenger) remotePresence(ctx context.Context, name string) {
+	if m.store == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	if p, ok := m.target(ctx, name); ok {
-		if _, online := m.presence(p.ID); !online {
-			m.pushPresence(ctx, p)
-		}
+	p, ok, err := m.store.TSFPPersona(ctx, name)
+	if err != nil || !ok {
+		return
+	}
+	if _, online := m.presence(p.ID); !online {
+		m.pushPresence(ctx, p)
 	}
 }
 
+// pushPresence sends self's current presence to its online accepted friends,
+// reading the presence only after the roster.
 func (m *messenger) pushPresence(ctx context.Context, self storage.Persona) {
+	friends := m.friends(ctx, self.Name)
+	m.pushMu.Lock()
+	defer m.pushMu.Unlock()
 	fields, _ := m.effective(self)
 	out := presencePacket(self.Name, fields)
-	for _, b := range m.friends(ctx, self.Name) {
+	for _, b := range friends {
 		if b.State == "S" {
 			for _, c := range m.online(b.ID, false) {
 				c.Send(out)

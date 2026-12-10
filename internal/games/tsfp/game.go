@@ -125,12 +125,7 @@ func (f *fesl) Services() []func(context.Context) error {
 		func(ctx context.Context) error { return f.theater.sweep(ctx, f.opts.UDP[theaterPort]) },
 	}
 	if f.messenger.store != nil && f.messenger.hub != nil {
-		services = append(services, func(ctx context.Context) error {
-			stop := f.messenger.hub.Watch(gameKey, f.messenger.remotePresence)
-			<-ctx.Done()
-			stop()
-			return nil
-		})
+		services = append(services, f.messenger.hub.Follow(gameKey, f.messenger.remotePresence))
 	}
 	if f.theater.relayHub != nil {
 		services = append(services, func(ctx context.Context) error {

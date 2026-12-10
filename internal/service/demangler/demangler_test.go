@@ -17,7 +17,7 @@ func TestDemanglerSessionIDsAreScopedByAddress(t *testing.T) {
 	d := New(Options{PublicIP: netip.MustParseAddr("192.0.2.10")})
 	addr := netip.MustParseAddr
 	lookup := func(ip string) string {
-		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=10.0.0.5&myPort=3658&version=1.0", nil)
+		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=192.0.2.5&myPort=3658&version=1.0", nil)
 		r.RemoteAddr = netip.AddrPortFrom(addr(ip), 4242).String()
 		r.AddCookie(&http.Cookie{Name: "sessionID", Value: "shared"})
 		w := httptest.NewRecorder()
@@ -67,12 +67,12 @@ func TestDemanglerVersionDispatch(t *testing.T) {
 		return w.Body.String()
 	}
 	// GoldenEye's DirtySock posts its status as a form body, not a query.
-	status := "myIP=10.0.0.5&myPort=3658&version=1.0&status=connected&gameFeatureID=gera-ps2-2004&latency=40"
+	status := "myIP=192.0.2.5&myPort=3658&version=1.0&status=connected&gameFeatureID=gera-ps2-2004&latency=40"
 	require.Empty(t, serve("POST", "/connectionStatus", status), "connection status reply")
 	require.Contains(t, logs.String(), "feature=gera-ps2-2004", "connection status not logged")
 	require.Contains(t, logs.String(), "status=connected", "connection status not logged")
 	logs.Reset()
-	require.Equal(t, "status=failure\n", serve("GET", "/getPeerAddress?myIP=10.0.0.5&myPort=3658&version=2.0", ""),
+	require.Equal(t, "status=failure\n", serve("GET", "/getPeerAddress?myIP=192.0.2.5&myPort=3658&version=2.0", ""),
 		"unknown version reply")
 	require.Contains(t, logs.String(), "unknown version", "unknown version not logged")
 	require.Contains(t, logs.String(), `2.0`, "unknown version not logged")
@@ -88,7 +88,7 @@ func TestDemanglerSharesRepeatedPair(t *testing.T) {
 	d := New(Options{PublicIP: netip.MustParseAddr("192.0.2.10")})
 	host, guest := netip.MustParseAddr("198.51.100.1"), netip.MustParseAddr("198.51.100.2")
 	lookup := func(port string) string {
-		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=10.0.0.5&myPort="+port+"&version=1.0", nil)
+		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=192.0.2.5&myPort="+port+"&version=1.0", nil)
 		r.RemoteAddr = netip.AddrPortFrom(host, 4242).String()
 		r.AddCookie(&http.Cookie{Name: "sessionID", Value: "20gera30"})
 		w := httptest.NewRecorder()
@@ -117,7 +117,7 @@ func TestDemanglerSharesRepeatedPair(t *testing.T) {
 	require.NotEmpty(t, fresh, "rejoin from a new LAN port got no tag")
 	require.NotEqual(t, pending, fresh, "rejoin from a new LAN port kept the old tag")
 	hostUDP := netip.AddrPortFrom(host, 41234)
-	d.Probe(hostUDP, []byte("sourceIP=10.0.0.5\r\nsourcePort=6000\r\ntag="+pending+"\r\n"))
+	d.Probe(hostUDP, []byte("sourceIP=192.0.2.5\r\nsourcePort=6000\r\ntag="+pending+"\r\n"))
 	c := d.sessions["20gera30"][0].clients[0]
 	require.False(t, c.observed.IsValid(), "a late probe with the old tag bound %s", c.observed)
 

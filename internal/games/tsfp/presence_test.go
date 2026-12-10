@@ -29,7 +29,7 @@ func TestMessengerSharesFriendsAndPresence(t *testing.T) {
 	acct, _, err := db.Account(ctx, "acct"+suffix)
 	require.NoError(t, err)
 	var ps []storage.Persona
-	for _, name := range []string{"Tsfp", "Gera"} {
+	for _, name := range []string{"Tsfp", "Gera Spy"} { // GoldenEye allows spaces
 		require.NoError(t, db.CreatePersona(ctx, acct.ID, name+suffix))
 		p, _, err := db.PersonaByName(ctx, name+suffix)
 		require.NoError(t, err)
@@ -45,7 +45,7 @@ func TestMessengerSharesFriendsAndPresence(t *testing.T) {
 
 	hub := presence.New()
 	handler := Definition("", "", "").New(title.Env{Store: db, PublicIP: netip.MustParseAddr("127.0.0.1"), Presence: hub}).(*fesl)
-	stop := hub.Watch(gameKey, handler.messenger.remotePresence)
+	stop := hub.Watch(gameKey, func(name string) { handler.messenger.remotePresence(ctx, name) })
 	t.Cleanup(stop)
 	ln := loopbackListener(t)
 	runListener(t, ln, handler.messenger)
@@ -54,9 +54,11 @@ func TestMessengerSharesFriendsAndPresence(t *testing.T) {
 	c.expect("AUTH", "USER", here.Name)
 	c.send("PSET", "ID", "2", "SHOW", "CHAT", "STAT", "Menus")
 	c.expect("PSET", "ID", "2")
-	got, ok := hub.Elsewhere("gera", here.Name)
-	require.True(t, ok, "TSFP publishes its players")
-	require.Equal(t, "Menus", got.Fields["STAT"])
+	// The PSET reply can be written before the hub update.
+	require.Eventually(t, func() bool {
+		got, ok := hub.Elsewhere("gera", here.Name)
+		return ok && got.Fields["STAT"] == "Menus"
+	}, time.Second, 10*time.Millisecond, "TSFP publishes its players")
 
 	hub.Set("gera", there.Name, map[string]string{"SHOW": "CHAT", "PROD": "GoldenEye"})
 	c.expect("PGET", "USER", there.Name, "PROD", "GoldenEye")

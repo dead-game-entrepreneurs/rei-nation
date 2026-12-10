@@ -94,4 +94,10 @@ func TestMessengerSharesFriendsAndPresence(t *testing.T) {
 	m.expect("PGET", map[string]string{"USER": stranger, "SHOW": "DISC"})
 	hub.Set("gera", friend, nil)
 	m.expect("PGET", map[string]string{"USER": friend, "SHOW": "DISC"})
+
+	// A block made in another title ends the disclosure without a new RGET.
+	_, err = db.ChangeBuddy(ctx, friend, driver, "block")
+	require.NoError(t, err)
+	hub.Set("gera", friend, map[string]string{"SHOW": "CHAT", "TITL": "GERA"})
+	m.expect("PGET", map[string]string{"USER": friend, "SHOW": "DISC"})
 }

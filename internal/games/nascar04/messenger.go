@@ -291,6 +291,9 @@ func (m *messenger) roster(ctx context.Context, user *buddyClient, id, list stri
 		return
 	}
 	user.conn.Send(aries.Reply("RGET", map[string]string{"ID": id, "SIZE": strconv.Itoa(len(entries))}))
+	if list == "B" {
+		clear(user.buddies)
+	}
 	for _, name := range entries {
 		sendRoster(user, id, name)
 		if list == "B" && len(user.buddies) < 200 {
@@ -436,10 +439,32 @@ func (m *messenger) notifyWatchers(name string) {
 }
 
 // remotePresence follows a persona's presence in another title while it has
-// none here.
-func (m *messenger) remotePresence(name string) {
+// none here, first dropping cached buddies whose friendship ended elsewhere.
+func (m *messenger) remotePresence(ctx context.Context, name string) {
+	m.mu.Lock()
+	var viewers []*buddyClient
+	for _, viewer := range m.online {
+		if _, buddy := viewer.buddies[name]; buddy {
+			viewers = append(viewers, viewer)
+		}
+	}
+	m.mu.Unlock()
+	current := make(map[string]bool)
+	if len(viewers) > 0 {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		friends, _ := m.store.Roster(ctx, name, "B")
+		cancel()
+		for _, friend := range friends {
+			current[friend] = true
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for _, viewer := range viewers {
+		if !current[viewer.name] {
+			delete(viewer.buddies, name)
+		}
+	}
 	if m.status(name) == nil {
 		m.notifyWatchers(name)
 	}

@@ -203,6 +203,18 @@ If the game's fast sign-in restores the lobby but Messenger still errors, sign o
 
 To enable **Forgot Account Name** and **Forgot Password**, configure `REI_NATION_SMTP_ADDR` and `REI_NATION_SMTP_FROM`. The mail server must support STARTTLS. Set `REI_NATION_SMTP_USER` and `REI_NATION_SMTP_PASSWORD` if it requires authentication. A recovery password expires after 30 minutes or becomes the account password on first use. Players can then choose another password with **Edit Account**.
 
+### Upgrading
+
+The server migrates its database at startup, and an upgraded database cannot
+go back to an older release. Stop the server and take a backup before
+upgrading; to roll back, restore the backup before starting the older
+release. See [migrations](docs/architecture.md#migrations).
+
+```sh
+docker compose stop rei-nation
+docker compose exec -T postgres pg_dump -U eanation -Fc eanation > rei-nation-backup.dump
+```
+
 ### Migrating an original TSFP server
 
 The SQLite importer preserves account IDs, legacy passwords, personas,
@@ -245,7 +257,7 @@ scripts/test-integration.sh
 tests. `scripts/test-postgres` starts a disposable PostgreSQL container and
 runs every test against it; pass `go test` arguments to narrow it.
 
-Run `scripts/test-integration.sh` on Linux with Docker and OpenSSL to test NASCAR's deployed sockets and TSFP's PostgreSQL-backed service flows in a disposable Compose project. It binds the test stack to loopback. `REI_NATION_TEST_BIND`, `REI_NATION_TEST_PG_PORT`, and `REI_NATION_TEST_HEALTH_PORT` can move the test listeners if their defaults are already in use.
+Run `scripts/test-integration.sh` on Linux with Docker, OpenSSL and a local install of the go.mod Go version with cgo (it runs the host's `go test -race`) to test NASCAR's deployed sockets and TSFP's PostgreSQL-backed service flows in a disposable Compose project. It binds the test stack to loopback. `REI_NATION_TEST_BIND`, `REI_NATION_TEST_PG_PORT`, and `REI_NATION_TEST_HEALTH_PORT` can move the test listeners if their defaults are already in use.
 
 Pushes to `main` deploy both the server and remote TSFP relay only after the
 verification and integration jobs pass. Deployment credentials live in the

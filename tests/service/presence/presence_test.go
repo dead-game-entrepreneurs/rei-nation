@@ -1,6 +1,7 @@
 package presence_test
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -103,4 +104,25 @@ func TestSessionFieldsStayInTheirTitle(t *testing.T) {
 	got, ok := hub.Elsewhere("tsfp", "Bond")
 	require.True(t, ok)
 	require.Equal(t, map[string]string{"SHOW": "CHAT", "STAT": "Lobby", "PROD": "GoldenEye", "TITL": "GERA"}, got.Fields)
+}
+
+// Follow registers before its Runner starts, and its context ends with the Runner.
+func TestFollowRegistersAtOnceAndCancelsOnStop(t *testing.T) {
+	hub := presence.New()
+	got := make(chan context.Context, 1)
+	run := hub.Follow("gera", func(ctx context.Context, persona string) { got <- ctx })
+	hub.Set("tsfp", "Bond", map[string]string{"SHOW": "CHAT"})
+	var ctx context.Context
+	select {
+	case ctx = <-got:
+	case <-time.After(time.Second):
+		require.FailNow(t, "change before the Runner started was lost")
+	}
+	require.NoError(t, ctx.Err())
+	runCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(runCtx) }()
+	cancel()
+	require.NoError(t, <-done)
+	require.Error(t, ctx.Err(), "callback context ends with the Runner")
 }

@@ -2,6 +2,7 @@ package storage_test
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -187,4 +188,51 @@ func TestAccountProfile(t *testing.T) {
 	require.Equal(t, "0", d["eaMailFlag"])
 	a, _, _ := p.Account(ctx, "acct"+suffix)
 	require.Equal(t, suffix+"@example.com", a.Mail)
+}
+
+// Titles answer the same shared row, so an answer sees the earlier one: a
+// request GoldenEye declined is not then accepted by TSFP.
+func TestFriendAnswersSeeEachOther(t *testing.T) {
+	p, suffix := pgtest.Open(t)
+	ctx := context.Background()
+	ps := pgtest.Personas(t, p, suffix, "req", "ans")
+	req, ans := ps[0].Name, ps[1].Name
+	_, err := p.RequestFriend(ctx, req, ans)
+	require.NoError(t, err)
+	ok, err := p.AnswerFriend(ctx, ans, req, false)
+	require.NoError(t, err)
+	require.True(t, ok)
+	previous, current, err := p.TSFPFriendship(ctx, ans, req, "accept")
+	require.NoError(t, err)
+	require.Empty(t, previous)
+	require.Empty(t, current, "nothing left to accept")
+	ok, err = p.AnswerFriend(ctx, ans, req, true)
+	require.NoError(t, err)
+	require.False(t, ok)
+}
+
+// Blocks from every title share one limit; a refused block is an error, while
+// repeating an existing block is not.
+func TestBlockLimitIsSharedAndReported(t *testing.T) {
+	p, suffix := pgtest.Open(t)
+	ctx := context.Background()
+	names := []string{"owner"}
+	for i := range 101 {
+		names = append(names, "t"+strconv.Itoa(i)+"x")
+	}
+	ps := pgtest.Personas(t, p, suffix, names...)
+	owner := ps[0].Name
+	for _, target := range ps[1:101] {
+		changed, err := p.ChangeBuddy(ctx, owner, target.Name, "block")
+		require.NoError(t, err)
+		require.True(t, changed)
+	}
+	changed, err := p.ChangeBuddy(ctx, owner, ps[1].Name, "block")
+	require.NoError(t, err, "repeating a block is idempotent")
+	require.False(t, changed)
+	_, err = p.ChangeBuddy(ctx, owner, ps[101].Name, "block")
+	require.ErrorIs(t, err, storage.ErrBlockUnavailable)
+	ok, err := p.CanContact(ctx, ps[101].Name, owner)
+	require.NoError(t, err)
+	require.True(t, ok, "the refused block did not apply")
 }

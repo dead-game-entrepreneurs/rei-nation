@@ -52,6 +52,10 @@ func (h *theater) admitVoice(g *hostedGame, p *gamePlayer) (note voiceNote) {
 	if d == nil || err != nil || p.uid == 0 {
 		return note
 	}
+	if len(g.players) > voiceSeats {
+		note.oversized = len(g.players)
+		return note
+	}
 	hostSeated := false
 	for _, other := range g.players {
 		hostSeated = hostSeated || other.uid == g.host.personaID
@@ -102,7 +106,18 @@ func (h *theater) seat(g *hostedGame, pid int, p *gamePlayer) voiceNote {
 		releaseVoice(old)
 	}
 	g.players[pid] = p
-	return h.admitVoice(g, p)
+	note := h.admitVoice(g, p)
+	if p.uid != 0 && p.uid == g.host.personaID {
+		// The seated host now holds its pairs, so drop the references guests
+		// took while it was unseated; its departure must end them.
+		for _, other := range g.players {
+			if release, ok := other.voice[nil]; ok && other != p {
+				release()
+				delete(other.voice, nil)
+			}
+		}
+	}
+	return note
 }
 
 // releaseVoice withdraws p's demangler pairs and drops them from the other

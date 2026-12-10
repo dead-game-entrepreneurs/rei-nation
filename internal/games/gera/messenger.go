@@ -65,6 +65,10 @@ type messenger struct {
 	mu       sync.Mutex
 	sessions map[*aries.Client]*msgSession
 
+	// pushMu orders presence pushes, so a slow roster read cannot send an
+	// older status after a newer one.
+	pushMu sync.Mutex
+
 	// deliverMu serializes delivery; inFlight holds mail sent but not yet written.
 	deliverMu sync.Mutex
 	inFlight  map[int64]time.Time
@@ -126,7 +130,7 @@ func (h *messenger) Disconnected(c *aries.Client) {
 	if p != nil && p.authed && p.ready && h.srv.social != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 		defer cancel()
-		h.notifyPresence(ctx, p.id.personaName, h.latest(p.id.personaName))
+		h.notifyPresence(ctx, p.id.personaName)
 	}
 }
 
@@ -143,7 +147,7 @@ func (h *messenger) Handle(ctx context.Context, c *aries.Client, f aries.Frame) 
 	}
 
 	if m.Service == "AUTH" {
-		h.auth(c, p, m, ident)
+		h.auth(ctx, c, p, m, ident)
 		return
 	}
 	if !p.authed {
@@ -161,7 +165,7 @@ func (h *messenger) Handle(ctx context.Context, c *aries.Client, f aries.Frame) 
 	case "PSET":
 		h.setPresence(p, m)
 		ack(msgOK)
-		h.notifyPresence(ctx, self, h.presenceOf(c))
+		h.notifyPresence(ctx, self)
 		h.deliver(ctx, self)
 	case "USCH":
 		h.search(ctx, c, m, ident)
@@ -225,7 +229,7 @@ func (h *messenger) withoutStore(c *aries.Client, p *msgSession, m fesl.Message,
 	}
 }
 
-func (h *messenger) auth(c *aries.Client, p *msgSession, m fesl.Message, ident string) {
+func (h *messenger) auth(ctx context.Context, c *aries.Client, p *msgSession, m fesl.Message, ident string) {
 	lkey, _ := m.GetFold("lkey")
 	id, ok := h.srv.lookupKey(lkey)
 	if !ok || id.personaID == 0 {
@@ -234,14 +238,21 @@ func (h *messenger) auth(c *aries.Client, p *msgSession, m fesl.Message, ident s
 		return
 	}
 	h.mu.Lock()
+	var left string
 	if p.authed && p.id.personaID != id.personaID {
 		// A different persona starts a fresh session: no pushes until its own PSET.
+		if p.ready {
+			left = p.id.personaName
+		}
 		p.ready = false
 		p.fields = nil
 	}
 	p.id = id
 	p.authed = true
 	h.mu.Unlock()
+	if left != "" && h.srv.social != nil {
+		h.notifyPresence(ctx, left)
+	}
 	c.ClearInitialReadDeadline()
 	h.srv.opts.Log.Info("messenger auth", "conn", c.ID(), "persona", id.personaName, "persona_id", id.personaID)
 	c.Send(fesl.Packet("AUTH", msgOK,
@@ -277,11 +288,17 @@ func (h *messenger) presenceOf(c *aries.Client) map[string]string {
 // latest is the presence of a persona's most recent ready connection, or nil
 // when it is offline.
 func (h *messenger) latest(name string) map[string]string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.latestLocked(name)
+}
+
+func (h *messenger) latestLocked(name string) map[string]string {
 	var best map[string]string
 	var bestID uint64
-	for _, o := range h.online(name) {
-		if o.ready && o.c.ID() >= bestID {
-			best, bestID = o.fields, o.c.ID()
+	for c, p := range h.sessions {
+		if p.authed && p.ready && strings.EqualFold(p.id.personaName, name) && !c.Closed() && c.ID() >= bestID {
+			best, bestID = p.fields, c.ID()
 		}
 	}
 	return best
@@ -325,35 +342,37 @@ func (h *messenger) presencePacket(name string, fields map[string]string) aries.
 	)
 }
 
-// notifyPresence publishes a persona's presence in this title, nil when it
-// left, and pushes what its friends should now see.
-func (h *messenger) notifyPresence(ctx context.Context, name string, fields map[string]string) {
-	h.srv.opts.Presence.Set(gameKey, name, fields)
-	if fields == nil {
-		fields = h.effective(name)
-	}
-	h.pushPresence(ctx, name, fields)
+// notifyPresence publishes a persona's newest local presence, nil when it has
+// none here, and pushes what its friends should now see.
+func (h *messenger) notifyPresence(ctx context.Context, name string) {
+	h.mu.Lock()
+	h.srv.opts.Presence.Set(gameKey, name, h.latestLocked(name))
+	h.mu.Unlock()
+	h.pushPresence(ctx, name)
 }
 
 // remotePresence follows a persona's presence in another title while it has
 // none here.
-func (h *messenger) remotePresence(name string) {
+func (h *messenger) remotePresence(ctx context.Context, name string) {
 	if h.latest(name) != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
-	h.pushPresence(ctx, name, h.effective(name))
+	h.pushPresence(ctx, name)
 }
 
-// pushPresence sends a persona's presence to its online accepted friends.
-func (h *messenger) pushPresence(ctx context.Context, name string, fields map[string]string) {
+// pushPresence sends a persona's current presence to its online accepted
+// friends, reading the presence only after the roster.
+func (h *messenger) pushPresence(ctx context.Context, name string) {
 	friends, err := h.srv.social.Friends(ctx, name)
 	if err != nil {
 		h.srv.opts.Log.Error("messenger roster read failed", "error", err)
 		return
 	}
-	packet := h.presencePacket(name, fields)
+	h.pushMu.Lock()
+	defer h.pushMu.Unlock()
+	packet := h.presencePacket(name, h.effective(name))
 	for _, f := range friends {
 		if f.State != storage.FriendAccepted {
 			continue
@@ -516,7 +535,10 @@ func (h *messenger) changeRoster(ctx context.Context, c *aries.Client, m fesl.Me
 	before := h.state(ctx, self.Name, other.Name)
 	switch {
 	case ignoreList && m.Service == "RADD":
-		if _, err := social.ChangeBuddy(ctx, self.Name, other.Name, "block"); err != nil {
+		if _, err := social.ChangeBuddy(ctx, self.Name, other.Name, "block"); errors.Is(err, storage.ErrBlockUnavailable) {
+			ack(msgUser)
+			return
+		} else if err != nil {
 			h.storeFailed(c, ack, err)
 			return
 		}

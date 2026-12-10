@@ -80,12 +80,14 @@ scripts/go vet ./...
 scripts/go mod tidy -diff
 scripts/test-postgres -race ./...   # disposable PostgreSQL; every test, including database-backed ones
 scripts/go build -o bin/rei-nation ./cmd/rei-nation
-scripts/test-integration.sh         # Linux with Docker and OpenSSL: a loopback Compose stack
+scripts/test-integration.sh         # Linux with Docker, OpenSSL and a local Go with cgo
 ```
 
 `scripts/go test ./...` is the quick run without a database. `-race` needs
 cgo, which `scripts/test-postgres` has (or set
-`REI_NATION_GO_IMAGE=golang:1.27.4` for `scripts/go`). Run the integration
+`REI_NATION_GO_IMAGE=golang:1.27.4` for `scripts/go`). The integration script
+runs the host's `go test -race` against its loopback stack, so it needs the
+go.mod Go version installed locally with a working cgo toolchain. Run the integration
 script for changes to PostgreSQL, listeners or flows that cross services. Keep
 the live stack available while testing; coordinate any restart with the person
 running the console test. A push to `main` deploys to production after CI

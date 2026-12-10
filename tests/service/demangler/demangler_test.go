@@ -23,7 +23,7 @@ func TestDemanglerAdmissionAndObservedEndpoints(t *testing.T) {
 	d := demangler.New(demangler.Options{PublicIP: server})
 	cancel, _ := d.Admit("host", host, guest, time.Now().Add(time.Minute))
 	lookup := func(ip netip.Addr, name string) string {
-		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=10.0.0.5&myPort=3658&version=1.0", nil)
+		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=192.0.2.5&myPort=3658&version=1.0", nil)
 		r.RemoteAddr = netip.AddrPortFrom(ip, 4242).String()
 		r.AddCookie(&http.Cookie{Name: "sessionID", Value: name})
 		w := httptest.NewRecorder()
@@ -37,7 +37,7 @@ func TestDemanglerAdmissionAndObservedEndpoints(t *testing.T) {
 		require.True(t, ok && strings.Contains(out, "targetIP-0=192.0.2.10\ntargetPort-0=3658"),
 			"invalid probe response: %q", out)
 		tag, _, _ = strings.Cut(tag, "\n")
-		return "sourceIP=10.0.0.5\r\nsourcePort=3658\r\ntag=" + tag + "\r\n"
+		return "sourceIP=192.0.2.5\r\nsourcePort=3658\r\ntag=" + tag + "\r\n"
 	}
 	hostProbe, guestProbe := probe(host), probe(guest)
 	hostUDP := netip.AddrPortFrom(host, 41234)
@@ -76,7 +76,7 @@ func TestServeSplitsProbesFromOtherTraffic(t *testing.T) {
 		go func() { done <- serve(ctx) }()
 	}
 	to := server.LocalAddr().(*net.UDPAddr).AddrPort()
-	for _, packet := range []string{"tag=0123456789abcdef01234567\r\n", "sourceIP=10.0.0.5\r\n", "\x00race"} {
+	for _, packet := range []string{"tag=0123456789abcdef01234567\r\n", "sourceIP=192.0.2.5\r\n", "\x00race"} {
 		client.WriteToUDPAddrPort([]byte(packet), to)
 	}
 	select {

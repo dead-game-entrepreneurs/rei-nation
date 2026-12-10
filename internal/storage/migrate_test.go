@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"net/url"
 	"os"
 	"testing"
 
@@ -22,6 +21,9 @@ func scratchPool(t *testing.T) *pgxpool.Pool {
 		t.Skip("set REI_NATION_TEST_DATABASE_URL to a test PostgreSQL database (scripts/test-postgres)")
 	}
 	ctx := context.Background()
+	// Parse first so URL and keyword DSNs both select the scratch database.
+	config, err := pgxpool.ParseConfig(dsn)
+	require.NoError(t, err)
 	admin, err := pgx.Connect(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { admin.Close(ctx) })
@@ -31,15 +33,16 @@ func scratchPool(t *testing.T) *pgxpool.Pool {
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
 		t.Skipf("cannot create a scratch database: %v", err)
 	}
-	u, err := url.Parse(dsn)
-	require.NoError(t, err)
-	u.Path = "/" + name
-	pool, err := pgxpool.New(ctx, u.String())
-	require.NoError(t, err)
+	var pool *pgxpool.Pool
 	t.Cleanup(func() {
-		pool.Close()
+		if pool != nil {
+			pool.Close()
+		}
 		admin.Exec(ctx, "DROP DATABASE "+name)
 	})
+	config.ConnConfig.Database = name
+	pool, err = pgxpool.NewWithConfig(ctx, config)
+	require.NoError(t, err)
 	return pool
 }
 

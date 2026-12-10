@@ -15,6 +15,7 @@ that makes this work. It is in memory and resets on restart.
 | `(*Hub).Set(title, persona, fields)` | Publishes the persona's status in `title`; `nil` fields mean it went offline there |
 | `(*Hub).Elsewhere(title, persona) (Status, bool)` | The persona's newest status in any other title |
 | `(*Hub).Watch(title, changed) (stop)` | Calls `changed(persona)` when another title publishes a change |
+| `(*Hub).Follow(title, changed) Runner` | Watches at once and returns a `Runner` that ends the watch; `changed` gets a context canceled at shutdown, so titles return it from `Services()` |
 | `presence.Keys` | `SHOW`, `STAT`, `PROD`, `TITL`: the only fields shared |
 
 A nil `*Hub` holds nothing, so a title built without one (as in most tests)
@@ -37,12 +38,16 @@ keeps its presence to itself.
   coalesced. A title may therefore publish while holding its own locks
   (NASCAR's Messenger lock), and its callback may take them.
 - The publishing title is never told about its own change.
+- Each title publishes and reads under its own state lock, and reads a
+  persona's status only after loading its roster, then sends under one push
+  lock, so a slow roster query cannot deliver an older status after a newer
+  one. An `AUTH` switch to another persona withdraws the first one's status.
 
 ## Titles
 
 | Title | Publishes | Shows another title's status |
 | --- | --- | --- |
-| NASCAR 04 | From `messenger.broadcast`: the Messenger presence, or lobby-derived `CHAT` while only the lobby is signed in | Only to viewers whose roster lists that persona as an accepted buddy, and without `PROD`: the buddy menu exposes Challenge for `SHOW=CHAT` with a product set, and a challenge to a player in another title cannot succeed |
+| NASCAR 04 | From `messenger.broadcast`: the Messenger presence, or lobby-derived `CHAT` while only the lobby is signed in | Only to viewers whose last roster load listed that persona as an accepted buddy, rechecked against storage on each change so a friendship ended in another title stops it, and without `PROD`: the buddy menu exposes Challenge for `SHOW=CHAT` with a product set, and a challenge to a player in another title cannot succeed |
 | GoldenEye: Rogue Agent | From `notifyPresence`: the newest ready connection's `PSET` | To accepted friends, in `PGET` pushes, `PADD` answers and `RGET PRES=Y` |
 | TimeSplitters: Future Perfect | From `publishPresence`: the newest connection's `PSET` (empty while it has not sent one) | To accepted friends, in `PGET` pushes, `PADD` answers and `RGET PRES=Y` |
 

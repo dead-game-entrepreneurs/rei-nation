@@ -137,6 +137,25 @@ order in one transaction under an advisory lock and recorded in
   sides in different titles, becomes a friendship; other requests stay
   pending. Accounts and personas are untouched.
 
+Migrations only move forward, and an older binary cannot start on a migrated
+database (its startup code still expects per-title social columns). Before
+upgrading, stop the running instance and take a consistent backup (for
+Compose, `docker compose exec -T postgres pg_dump -U eanation -Fc eanation >
+backup.dump`). To roll back, restore that backup before starting the previous
+binary.
+
+The shared ignore roster lists the first 100 blocks, the old per-title limit.
+A player who had more across titles before 0002 keeps them all, and the extra
+ones still apply but don't show in the client. An operator can list and lift
+them:
+
+```sql
+SELECT target FROM eanation.ignored WHERE owner = '<persona>' ORDER BY target OFFSET 100;
+DELETE FROM eanation.ignored WHERE owner = '<persona>' AND target = '<blocked persona>';
+```
+
+A new block is refused once the owner has 100 across all titles.
+
 Rooms, sessions, session keys, presence and relay leases are transient and
 reset on restart.
 

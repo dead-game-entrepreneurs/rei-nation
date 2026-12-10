@@ -136,6 +136,15 @@ func (p *Postgres) AnswerFriend(ctx context.Context, self, requester string, acc
 	if accept {
 		stmt = "UPDATE eanation.buddies SET accepted=true WHERE a=$1 AND b=$2 AND inviter=$3 AND NOT accepted"
 	}
-	r, err := p.pool.Exec(ctx, stmt, a, b, requester)
-	return err == nil && r.RowsAffected() == 1, err
+	var answered bool
+	// Every title writes the same row, so answers take the friendship lock too.
+	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(1249901215)"); err != nil {
+			return err
+		}
+		r, err := tx.Exec(ctx, stmt, a, b, requester)
+		answered = err == nil && r.RowsAffected() == 1
+		return err
+	})
+	return answered && err == nil, err
 }

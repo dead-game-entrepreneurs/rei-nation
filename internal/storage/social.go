@@ -13,6 +13,10 @@ const BuddyAddedMail = "buddy-added"
 
 var errBuddyUnavailable = errors.New("buddy add unavailable")
 
+// ErrBlockUnavailable reports a block refused because a persona is unknown or
+// deleted or the owner's 100 blocks across all titles are used.
+var ErrBlockUnavailable = errors.New("block unavailable")
+
 type Mail struct {
 	ID                   int64
 	From, To, Kind, Body string
@@ -134,7 +138,16 @@ func (p *Postgres) ChangeBuddy(ctx context.Context, self, other, op string) (boo
 				SELECT $1,$2 WHERE (SELECT count(*) FROM eanation.ignored WHERE owner=$1)<100
 				AND (SELECT count(*) FROM eanation.personas WHERE name IN ($1,$2) AND deleted_at IS NULL)=2
 				ON CONFLICT DO NOTHING`, self, other)
-			if err != nil || r.RowsAffected() == 0 {
+			if err != nil {
+				return err
+			}
+			if r.RowsAffected() == 0 {
+				var exists bool
+				err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM eanation.ignored WHERE owner=$1 AND target=$2)",
+					self, other).Scan(&exists)
+				if err == nil && !exists {
+					err = ErrBlockUnavailable
+				}
 				return err
 			}
 			changed = true

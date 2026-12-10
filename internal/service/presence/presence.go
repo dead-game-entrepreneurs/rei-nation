@@ -3,9 +3,12 @@
 package presence
 
 import (
+	"context"
 	"maps"
 	"strings"
 	"sync"
+
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/service"
 )
 
 // Keys are the EA Messenger presence fields shared between titles. Session
@@ -117,6 +120,23 @@ func (h *Hub) Watch(title string, changed func(persona string)) (stop func()) {
 			close(w.wake)
 			<-w.done
 		})
+	}
+}
+
+// Follow watches for title at once and returns a Runner that keeps the watch
+// until its context ends. changed's context is canceled then, so queued work stops.
+func (h *Hub) Follow(title string, changed func(ctx context.Context, persona string)) service.Runner {
+	ctx, cancel := context.WithCancel(context.Background())
+	stop := h.Watch(title, func(persona string) {
+		if ctx.Err() == nil {
+			changed(ctx, persona)
+		}
+	})
+	return func(run context.Context) error {
+		<-run.Done()
+		cancel()
+		stop()
+		return nil
 	}
 }
 

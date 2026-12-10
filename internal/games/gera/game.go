@@ -192,12 +192,7 @@ func (s *server) Services() []func(context.Context) error {
 		})
 	}
 	if s.social != nil && s.opts.Presence != nil {
-		services = append(services, func(ctx context.Context) error {
-			stop := s.opts.Presence.Watch(gameKey, s.messenger.remotePresence)
-			<-ctx.Done()
-			stop()
-			return nil
-		})
+		services = append(services, s.opts.Presence.Follow(gameKey, s.messenger.remotePresence))
 	}
 	if ln := s.opts.AuxTCP[theaterPort]; ln != nil {
 		services = append(services, func(ctx context.Context) error {
