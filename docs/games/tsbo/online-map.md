@@ -62,6 +62,15 @@ is ignored for the current one. Rei Nation sends real counts in `RT` and `T`
 gets `+who RI=0` and then `+pop` for the room it left, in that order, so its
 room browser shows the new count.
 
+Invites are private `mesg` text with fixed keywords (`challenge`, `accept`,
+`accept_ack`, `decline`, `inviting`, `invited`, `cancel`; handler at
+`0x263768`), all sent with `ATTR=N3`. The matchmaking screen maps keys by its
+dialog state (`+0x360`). With an incoming invite open, Select accepts and Cancel
+declines, sending `decline` and then `chal PERS=*` (`0x1e8870`, `0x1e8478`).
+With no dialog open, Cancel leaves the room with an empty `move`. A doubled
+Cancel therefore declines and then leaves (seen once on PCSX2, 230 ms apart).
+The room list's Select sends `move NAME=<room>` (`0x1eb608`).
+
 After `+ses`, both clients send `chal PERS=*` and close the lobby socket before
 the visit starts (seen on PCSX2).
 
