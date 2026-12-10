@@ -4,13 +4,14 @@ The addresses below refer to the US PS2 executable `SLUS_208.42`
 (`SLUS-20842`, `VER=1.00`). The lobby field choices come from
 [Breakin-In](https://github.com/riperiperi/Breakin-In), the Apache-2.0 server
 FreeSO ran for this mode. The peer path was read from the executable in Ghidra.
-No Rei Nation build of this title has been played on PCSX2 or a console yet.
+A relayed visit has been played between two emulators in PCSX2 Sockets mode on
+separate LAN devices; see [status](#status).
 
 | Stage | Flow |
 | --- | --- |
 | Startup | The client checks DNAS separately, resolves `ps2sims04.ea.com` and sends `@dir` to TCP 11100. Rei Nation names the same port in the reply, so directory and lobby share one listener. |
 | Login | `skey`, `auth`, `acct` for a new account, `cper`/`dper`, then `pers`. Accounts and personas are the shared Rei Nation ones. |
-| Lobbies | After `auth` the server lists five permanent neighbourhood rooms (`+rom`). `move NAME=<room>` joins one: `move`, `+who` for the local Sim, `+usr` rows for everyone in the room including the joiner, and `+pop` to every signed-in player. |
+| Lobbies | After `auth` the server lists five permanent neighbourhood rooms (`+rom`). `move NAME=<room>` joins one: `move`, `+who` for the local Sim, `+usr` rows for the other Sims in the room, and `+pop` to every signed-in player. |
 | Chat | `mesg` without `PRIV` goes to the room as `+msg N= T=`. With `PRIV`, it goes to that persona; `ATTR=N<x>` arrives as `F=EP<x>`. |
 | Invite | Each side sends `chal PERS=<other>`; the inviter adds `HOST=1 KIND=0`. When both name each other, `+ses` goes to both. `PERS=*` withdraws. |
 | Visit | The game links the two consoles with DirtySock CommSRP on UDP 3658; see [peer path](#peer-path). |
@@ -19,10 +20,11 @@ No Rei Nation build of this title has been played on PCSX2 or a console yet.
 
 | Feature | Status |
 | --- | --- |
-| Directory, accounts, personas, lobbies, chat, invites and `+ses` | 🧪 synthetic tests (`internal/games/tsbo`) |
-| ProtoMangle fallback and relay routing | 🧪 synthetic tests, client path read in Ghidra |
-| Relay forwarding on UDP 10901 and 6000 | 🧪 synthetic tests |
-| PCSX2 or console play | Not yet tested |
+| Directory, accounts, personas, lobbies, chat, invites and `+ses` | ✅ two emulators (PCSX2 Sockets mode, separate LAN devices) |
+| Forced relay: ProtoMangle fallback to the relay on UDP 10901 | ✅ visit played, direct game UDP blocked by firewall |
+| Direct visit and `auto` relay between public addresses | 🧪 synthetic tests |
+| Relayed voice on UDP 6000 | 🧪 synthetic tests; no headset tested |
+| Physical consoles | Not yet tested |
 | Room creation (`room`) | Unanswered, as in Breakin-In |
 
 ## Lobby fields
@@ -39,6 +41,12 @@ unquoted, so `PERSONAS` and `+usr` carry them as typed. Breakin-In leaves
 `addr`, `chal`, `mesg` and unknown commands unanswered and Rei Nation does
 the same. It keeps a private `addr` value so two Sims behind one public address
 can be handed each other's LAN address.
+
+The client offers every `+usr` row in a room as an invite target, including
+its own. Breakin-In listed the joining Sim to itself, so it could invite
+itself. Rei Nation sends the local Sim only `+who`. After `+ses`, both clients
+send `chal PERS=*` and close the lobby socket before the visit starts (seen on
+PCSX2).
 
 ## Peer path
 
@@ -90,10 +98,14 @@ Under `always`, `+ses` sends the direct attempt to the unrouted TEST-NET-1
 address rather than this server. The server's UDP 3658 can carry NASCAR's race
 relay, which pins the first unknown endpoint from a pair's address.
 
-Inferred, not observed: that CommSRP in listen mode sends to the address it was
-given, so the relay learns the host's endpoint (ProtoMangle hole punching
-depends on the same behavior), and that voice leaves from local port 6000.
+Inferred, not observed: that voice leaves from local port 6000.
 
-Verified routes: none on PCSX2 or hardware yet. Synthetic: the direct handoff
-and the ProtoMangle answer in `auto` for loopback peers, the relay answer under
-`always`, and game and voice forwarding.
+Verified routes: forced relay (`always`) on 2026-12-10. Two emulators in PCSX2
+Sockets mode on separate LAN devices had their direct game UDP (3658 and 6000)
+blocked by a host firewall. Both looked up the demangler under the host persona
+after the direct attempt, and the visit loaded. A packet count showed each
+console sending from local port 3658 to the relay on UDP 10901, with the relay
+forwarding both ways and no direct traffic. That confirms the host's CommSRP
+listen sends to its given address. Neither client sent `/connectionStatus`.
+Synthetic only: the direct handoff, `auto` between public addresses, and voice
+forwarding.

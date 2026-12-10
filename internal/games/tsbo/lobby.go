@@ -93,7 +93,9 @@ func (l *lobby) handleLobby(p *player, tag string, f map[string]string) lobbyEve
 		if p.room != nil {
 			info := userInfo(p)
 			for member := range p.room.members {
-				member.client.Send(info)
+				if member != p {
+					member.client.Send(info)
+				}
 			}
 		}
 	case "chal":
@@ -153,11 +155,12 @@ func (l *lobby) move(p *player, name string) {
 		"I": strconv.FormatInt(p.personaID, 10), "N": p.persona, "M": p.account.Name, "F": "",
 		"A": p.client.Addr().String(), "S": "", "X": p.auxi, "R": r.name, "RI": id, "RF": "C", "RT": "1",
 	}))
-	// breakin-in lists the joining Sim to everyone in the room, including itself.
+	// The client offers every +usr row as an invite target, so a Sim learns
+	// itself only from +who (PCSX2, 2026-12-10; breakin-in sent both).
 	info := userInfo(p)
 	for member := range r.members {
-		member.client.Send(info)
 		if member != p {
+			member.client.Send(info)
 			p.client.Send(userInfo(member))
 		}
 	}

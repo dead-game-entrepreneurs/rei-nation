@@ -210,6 +210,16 @@ func TestLobbyFlowHandsOffSession(t *testing.T) {
 	host.send("move", map[string]string{"NAME": "Pleasantview"})
 	host.expect("move", map[string]string{"NAME": "Pleasantview", "COUNT": "1", "FLAGS": "C"})
 	host.expect("+who", map[string]string{"N": "Bella Goth", "R": "Pleasantview"})
+	// The local Sim gets no +usr row, which the client would offer as an invite target.
+	host.c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	for {
+		f, err := aries.Read(host.c)
+		require.NoError(t, err)
+		require.False(t, f.Tag == "+usr" && f.Fields()["N"] == "Bella Goth", "host was listed to itself")
+		if f.Tag == "+pop" {
+			break
+		}
+	}
 	guest.send("move", map[string]string{"NAME": "Pleasantview"})
 	guest.expect("move", map[string]string{"NAME": "Pleasantview", "COUNT": "2"})
 	guest.expect("+usr", map[string]string{"N": "Bella Goth"})
