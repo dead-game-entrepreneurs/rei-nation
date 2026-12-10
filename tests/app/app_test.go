@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"log/slog"
 	"net/netip"
 	"testing"
 
@@ -86,4 +87,15 @@ func TestDatabaseURL(t *testing.T) {
 	dsn, err = app.DatabaseURL(func(k string) string { return env[k] })
 	require.NoError(t, err)
 	require.Equal(t, "postgres://db.invalid/eanation", dsn)
+}
+
+func TestLogLevel(t *testing.T) {
+	for value, want := range map[string]slog.Level{"": slog.LevelInfo, "debug": slog.LevelDebug, "INFO": slog.LevelInfo,
+		"warn": slog.LevelWarn, "error": slog.LevelError} {
+		level, err := app.LogLevel(func(string) string { return value })
+		require.NoError(t, err, value)
+		require.Equal(t, want, level, value)
+	}
+	_, err := app.LogLevel(func(string) string { return "verbose" })
+	require.ErrorContains(t, err, "REI_NATION_LOG_LEVEL")
 }

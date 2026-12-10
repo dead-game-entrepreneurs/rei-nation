@@ -56,7 +56,8 @@ func (l *listener) Accept() (net.Conn, error) {
 		ka.SetKeepAlivePeriod(30 * time.Second)
 	}
 	if l.log != nil {
-		l.log.Info("FESL TCP connection accepted", "remote", c.RemoteAddr().String())
+		// Aries logs the connection at info; this only marks the SSL layer.
+		l.log.Debug("FESL TCP connection accepted", "remote", c.RemoteAddr().String())
 	}
 	return &Conn{Conn: c, cert: l.cert, key: l.key, log: l.log}, nil
 }

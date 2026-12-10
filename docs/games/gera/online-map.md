@@ -326,7 +326,7 @@ handler (near `0x4ccf88`) replaces `T` with `S` on an `A` carrying `S`, and a
   account field names in the client's string table; the exact set the screen
   reads is not traced yet. `UpdateAccount` and `UpdatePassword` save email,
   those details, and a new password (`newPassword`) when `password` matches.
-  Both log their request field names. Unknown `acct` transactions now get an
+  Both log their request field names at debug. Unknown `acct` transactions now get an
   error reply instead of none.
 - Static: EA voice chat through `VOIPF.IRX`.
 

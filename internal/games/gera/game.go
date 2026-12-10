@@ -88,7 +88,7 @@ func Definition(relayControl bool) title.Definition {
 			}
 			// FESL has no server heartbeat command; fsys Ping is a transaction.
 			return aries.ServeWithOptions(ctx, ssl2.NewListener(ln, s.cert, s.key, s.opts.Log), s,
-				aries.ServeOptions{IdleTimeout: idleTimeout, AuthTimeout: feslAuthTimeout})
+				aries.ServeOptions{IdleTimeout: idleTimeout, AuthTimeout: feslAuthTimeout, Log: s.opts.Log, Listener: "fesl"})
 		}}
 }
 
@@ -188,7 +188,7 @@ func (s *server) Services() []func(context.Context) error {
 	// Both aux services are plaintext; only the FESL login connection uses SSL.
 	if ln := s.opts.AuxTCP[messengerPort]; ln != nil {
 		services = append(services, func(ctx context.Context) error {
-			return aries.ServeWithOptions(ctx, ln, s.messenger, aries.ServeOptions{IdleTimeout: messengerIdle, AuthTimeout: auxAuthTimeout})
+			return aries.ServeWithOptions(ctx, ln, s.messenger, aries.ServeOptions{IdleTimeout: messengerIdle, AuthTimeout: auxAuthTimeout, Log: s.opts.Log, Listener: "messenger"})
 		})
 	}
 	if s.social != nil && s.opts.Presence != nil {
@@ -197,7 +197,8 @@ func (s *server) Services() []func(context.Context) error {
 	if ln := s.opts.AuxTCP[theaterPort]; ln != nil {
 		services = append(services, func(ctx context.Context) error {
 			return aries.ServeWithOptions(ctx, ln, s.theater,
-				aries.ServeOptions{Heartbeat: "PING", IdleTimeout: theaterIdle, AuthTimeout: auxAuthTimeout})
+				aries.ServeOptions{Heartbeat: "PING", IdleTimeout: theaterIdle, AuthTimeout: auxAuthTimeout,
+					Log: s.opts.Log, Listener: "theater"})
 		})
 	}
 	if ln := s.opts.AuxTCP[relayControlPort]; ln != nil {
@@ -224,7 +225,6 @@ func (s *server) Disconnected(c *aries.Client) {
 	delete(s.sessions, c)
 	s.mu.Unlock()
 	s.revokeKeys(c, keyGrace)
-	s.opts.Log.Info("FESL client disconnected", "conn", c.ID(), "reason", c.CloseReason())
 }
 
 // session returns the per-connection account state, creating it on first use.
@@ -241,6 +241,12 @@ func (s *server) session(c *aries.Client) *account {
 
 func (s *server) Handle(ctx context.Context, c *aries.Client, f aries.Frame) {
 	m := fesl.Decode(f)
+	// The transaction name only, bounded: field values can hold passwords and keys.
+	if len(m.TXN) <= 40 {
+		c.Log().Debug("fesl request", "service", m.Service, "txn", m.TXN)
+	} else {
+		c.Log().Debug("fesl request", "service", m.Service, "txn_size", len(m.TXN))
+	}
 	switch m.Service {
 	case "fsys":
 		s.handleFsys(c, m)

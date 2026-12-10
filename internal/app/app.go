@@ -45,6 +45,23 @@ func lookup(getenv func(string) string) func(key, fallback string) string {
 	}
 }
 
+// LogLevel is REI_NATION_LOG_LEVEL: debug, info (the default), warn or error.
+// See docs/logging.md for what each level records.
+func LogLevel(getenv func(string) string) (slog.Level, error) {
+	switch level := lookup(getenv)("REI_NATION_LOG_LEVEL", "info"); strings.ToLower(level) {
+	case "debug":
+		return slog.LevelDebug, nil
+	case "info":
+		return slog.LevelInfo, nil
+	case "warn":
+		return slog.LevelWarn, nil
+	case "error":
+		return slog.LevelError, nil
+	default:
+		return slog.LevelInfo, fmt.Errorf("REI_NATION_LOG_LEVEL must be debug, info, warn or error, not %q", level)
+	}
+}
+
 // HealthPort is REI_NATION_HEALTH_PORT, also read alone by the -healthcheck probe.
 func HealthPort(getenv func(string) string) (uint16, error) {
 	port, err := strconv.ParseUint(lookup(getenv)("REI_NATION_HEALTH_PORT", "8086"), 10, 16)

@@ -59,7 +59,9 @@ func (l *lobby) Services() []func(context.Context) error {
 	var services []func(context.Context) error
 	if l.buddy != nil {
 		services = append(services, func(ctx context.Context) error {
-			return aries.ServeWithHeartbeat(ctx, l.opts.AuxTCP[buddyPort], l.buddy, "PING")
+			transport := aries.HeartbeatTransport("PING")
+			transport.Log, transport.Listener = l.opts.Log, "messenger"
+			return aries.ServeTransport(ctx, l.opts.AuxTCP[buddyPort], l.buddy, transport)
 		}, l.buddy.monitorConnections)
 		if l.opts.Presence != nil {
 			services = append(services, l.opts.Presence.Follow(gameKey, l.buddy.remotePresence))

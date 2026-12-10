@@ -101,6 +101,7 @@ func Definition(certFile, keyFile, relayAddress string, remote ...RemoteRelayCon
 			return aries.ServeTransport(ctx, ln, h, aries.Transport{
 				Upgrade: transport.Accept, Heartbeat: packet("fsys", "TXN", "Ping"),
 				HeartbeatInterval: time.Minute, ReadTimeout: 300 * time.Second,
+				Log: h.(*fesl).opts.Log, Listener: "fesl",
 			})
 		},
 	}
@@ -111,7 +112,7 @@ func (f *fesl) Services() []func(context.Context) error {
 		func(ctx context.Context) error {
 			return aries.ServeTransport(ctx, f.opts.AuxTCP[theaterPort], f.theater, aries.Transport{
 				Heartbeat: aries.Frame{Tag: "PING", Terminate: true}, HeartbeatInterval: 30 * time.Second,
-				ReadTimeout: 100 * time.Second,
+				ReadTimeout: 100 * time.Second, Log: f.opts.Log, Listener: "theater",
 			})
 		},
 		func(ctx context.Context) error {
@@ -120,7 +121,7 @@ func (f *fesl) Services() []func(context.Context) error {
 		func(ctx context.Context) error {
 			ln := f.opts.AuxTCP[messengerPort]
 			return aries.ServeTransport(ctx, keepaliveListener{ln}, f.messenger,
-				aries.Transport{InitialReadTimeout: 20 * time.Second})
+				aries.Transport{InitialReadTimeout: 20 * time.Second, Log: f.opts.Log, Listener: "messenger"})
 		},
 		func(ctx context.Context) error { return f.theater.sweep(ctx, f.opts.UDP[theaterPort]) },
 	}

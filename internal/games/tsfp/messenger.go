@@ -502,5 +502,4 @@ func (m *messenger) Disconnected(c *aries.Client) {
 		m.publishPresence(ctx, s.persona)
 		cancel()
 	}
-	m.log.Info("TSFP messenger client disconnected", "conn", c.ID(), "reason", c.CloseReason())
 }

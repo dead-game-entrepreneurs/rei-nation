@@ -29,7 +29,8 @@ func TestInitialReadDeadlineClearsAfterAuthentication(t *testing.T) {
 	t.Cleanup(func() { client.Close() })
 	ctx, cancel := context.WithCancel(t.Context())
 	h := &deadlineHandler{clear: true, handled: make(chan struct{}, 2), disconnected: make(chan struct{})}
-	go serveClient(ctx, server, h, Transport{InitialReadTimeout: 40 * time.Millisecond})
+	transport := Transport{InitialReadTimeout: 40 * time.Millisecond}
+	go serveClient(ctx, newClient(ctx, server, transport), h, transport)
 	frame := Frame{Tag: "AUTH", Terminate: true}
 	require.NoError(t, frame.Write(client))
 	<-h.handled
@@ -49,7 +50,8 @@ func TestInitialReadDeadlineClosesIdleClient(t *testing.T) {
 	server, client := net.Pipe()
 	t.Cleanup(func() { client.Close() })
 	h := &deadlineHandler{handled: make(chan struct{}, 1), disconnected: make(chan struct{})}
-	go serveClient(t.Context(), server, h, Transport{InitialReadTimeout: 20 * time.Millisecond})
+	transport := Transport{InitialReadTimeout: 20 * time.Millisecond}
+	go serveClient(t.Context(), newClient(t.Context(), server, transport), h, transport)
 	select {
 	case <-h.disconnected:
 	case <-time.After(time.Second):

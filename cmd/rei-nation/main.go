@@ -35,7 +35,12 @@ func main() {
 		}
 		logFileErr = err
 	}
-	log := slog.New(slog.NewJSONHandler(dest, nil))
+	level, levelErr := app.LogLevel(os.Getenv)
+	log := slog.New(slog.NewJSONHandler(dest, &slog.HandlerOptions{Level: level}))
+	if levelErr != nil {
+		log.Error("Rei Nation stopped", "error", levelErr)
+		os.Exit(1)
+	}
 	if logFileErr != nil {
 		log.Warn("REI_NATION_LOG_FILE not opened; logging to stderr only", "error", logFileErr)
 	}
