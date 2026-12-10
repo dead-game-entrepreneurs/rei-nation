@@ -70,16 +70,17 @@ NASCAR 04, and the evidence for each value:
 
 | Field | Value | Evidence |
 | --- | --- | --- |
-| `players_online` | Distinct accounts with a lobby persona, an authenticated Messenger socket, or a seat in a race in progress | Observed: the game closes its lobby socket while racing and keeps Messenger. |
-| `players_in_lobbies` | Of those, accounts in a room or in a race in progress | Server state. |
+| `players_online` | Live sessions, one per persona with a lobby socket, an authenticated Messenger socket or a seat in a race in progress (a console signs in as one persona, so its sockets count once) | Observed: the game closes its lobby socket while racing and keeps Messenger. |
+| `players_in_lobbies` | Of those, personas in a room or in a race in progress | Server state. |
 | Rooms | `room-<id>`, `waiting`, members, the room's limit (50 for the four regional rooms, or the creator's `MAX`) | Server state; the room browser lists every room, empty ones included. |
 | Room `attributes` | `player_created`: `true` for a room a player created with `room` | Server state. Room names are left out: players choose them. |
 | Races | `race-<n>`, `playing`, 2 of 2, `game_type` `Head-to-head`, `started_at` at the `+ses` handoff | Observed: `+ses` pairs two drivers (`P1`, `P2`; `P3` and `P4` stay empty), tested in game. |
 
 A race counts as in progress from `+ses` until the first result for it is
-recorded, until either driver signs in to the lobby on a later socket (the
-reconnect to report, or a newer race), or until its two-hour admission
-expires. Open: a race whose consoles switch off without reporting or
+recorded, until either driver starts a new lobby session (the reconnect to
+report) or a newer race, or until its two-hour admission expires. The race
+stays over after that later socket closes; the server keeps it only so a
+delayed result still matches. Open: a race whose consoles switch off without reporting or
 returning stays listed until it expires.
 
 Track, laps and the other race settings reach the server only in the result

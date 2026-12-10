@@ -54,8 +54,12 @@ compiled into `rei-nation`, with the versions pinned in `go.mod`.
 | golang.org/x/sync | v0.25.0 | BSD-3-Clause, with `PATENTS` grant | Copyright 2009 The Go Authors |
 | golang.org/x/text | v0.44.0 | BSD-3-Clause, with `PATENTS` grant | Copyright 2009 The Go Authors |
 
-`go.mod` also lists github.com/stretchr/testify and its dependencies, which
-are used only by tests and are not compiled into any binary.
+`go.mod` also lists modules used only by tests, which are not compiled into
+any binary: github.com/stretchr/testify and its dependencies, and
+github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 (Apache-2.0, by Santhosh
+Kumar Tekuri; its license file names no copyright line), which `tests/support/statstest` uses to validate the
+stats document, with its dependency github.com/dlclark/regexp2 v1.11.0 (MIT,
+Copyright (c) Doug Clark).
 
 ## CA certificates
 

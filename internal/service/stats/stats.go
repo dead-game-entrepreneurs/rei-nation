@@ -32,7 +32,7 @@ type Reporter interface {
 
 // Snapshot is one title's live state.
 type Snapshot struct {
-	// PlayersOnline counts distinct accounts with a live session;
+	// PlayersOnline counts live sessions, one per connected client;
 	// PlayersInLobbies counts those of them in a room, lobby or match.
 	PlayersOnline, PlayersInLobbies int
 	Lobbies                         []Lobby

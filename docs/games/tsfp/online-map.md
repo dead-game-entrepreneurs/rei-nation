@@ -135,8 +135,8 @@ TimeSplitters: Future Perfect:
 
 | Field | Value | Evidence |
 | --- | --- | --- |
-| `players_online` | Distinct accounts signed in over FESL | Server state. |
-| `players_in_lobbies` | Hosts and active (`PENT`) guests of hosted games, counted by persona and capped at `players_online` | Server state; Theater knows personas, not accounts. |
+| `players_online` | Live sessions: FESL connections signed in to an account, so two consoles on one account count twice | Server state. |
+| `players_in_lobbies` | Of those, sessions whose persona hosts a game or is an active (`PENT`) guest | Server state; Theater knows personas, so FESL sessions are matched by persona. |
 | Lobbies | `game-<GID>`, `waiting`, the host plus active guests (the host's own self-join is not counted twice), the slot limit from `B-FILLEDSLOTS`, `B-PUBLICSLOTS` and `B-FRIENDSLOTS` when all three are numbers, otherwise `MAX-PLAYERS` | Synthetic test of the admission rule in `theater.go`; not yet seen from a retail host. |
 | `attributes` | `joinable`: `false` once the host sets `JOIN=C` | Server state: Theater refuses joins to a `C` game. |
 

@@ -381,8 +381,8 @@ GoldenEye: Rogue Agent:
 
 | Field | Value | Evidence |
 | --- | --- | --- |
-| `players_online` | Distinct accounts with a live FESL session key or a signed-in Theater connection | Server state. |
-| `players_in_lobbies` | Of those, each hosted game's host and the guests the host has entered (`PENT`) | Server state; tested in game: `PENT` follows a guest's arrival. |
+| `players_online` | Live sessions: each logged-in FESL connection once, by the identity of its latest login, plus Theater connections whose persona has no FESL connection; counted by persona, which a console holds one of at a time. Keys in their reconnect grace do not count. | Server state. |
+| `players_in_lobbies` | Of those, each hosted game's host and the guests the host has entered (`PENT`); a host that re-authenticated as another persona is no longer counted under the old one | Server state; tested in game: `PENT` follows a guest's arrival. |
 | Lobbies | `game-<GID>`, `waiting`, the host plus entered guests, the `MAX-PLAYERS` the host sent with `CGAM` (8 when absent) | Server state. |
 | `attributes` | `joinable`: `false` once the host sets `JOIN=C` with `UGAM` | Server state: Theater refuses joins to a `C` game. |
 

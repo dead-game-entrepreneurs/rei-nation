@@ -386,6 +386,14 @@ func (l *lobby) enterLobby(p *player, persona storage.Persona) {
 	}
 	p.persona, p.personaID = persona.Name, persona.ID
 	l.online[key] = p
+	// Signing in on a socket other than the one that got +ses means the visit is over.
+	if s := l.sessions[key]; s != nil {
+		for i, name := range s.personas {
+			if name == key && s.clients[i] != p.client {
+				s.ended = true
+			}
+		}
+	}
 	var token [16]byte
 	rand.Read(token[:])
 	now := wireTime(time.Now())

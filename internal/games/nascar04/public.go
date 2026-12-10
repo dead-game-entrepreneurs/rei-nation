@@ -10,25 +10,24 @@ import (
 )
 
 // Stats reports rooms and races in progress for the public stats document.
-// Drivers close their lobby sockets while racing and keep Messenger, so both
-// count towards players online; see docs/games/nascar04/online-map.md#stats.
+// A console signs in as one persona, so sessions are counted by persona: its
+// lobby socket, its Messenger socket (which stays up while racing) and its
+// seat in a race are one session; see docs/games/nascar04/online-map.md#stats.
 func (l *lobby) Stats(now time.Time) stats.Snapshot {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	online, busy := make(map[int64]bool), make(map[int64]bool)
-	for _, p := range l.online {
-		online[p.account.ID] = true
+	online, busy := make(map[string]bool), make(map[string]bool)
+	for key, p := range l.online {
+		online[key] = true
 		if p.room != nil {
-			busy[p.account.ID] = true
+			busy[key] = true
 		}
 	}
 	if l.buddy != nil {
 		// The lobby lock comes before the Messenger lock.
 		l.buddy.mu.Lock()
-		for _, user := range l.buddy.online {
-			if user.owner != nil {
-				online[user.owner.account.ID] = true
-			}
+		for name := range l.buddy.online {
+			online[strings.ToLower(name)] = true
 		}
 		l.buddy.mu.Unlock()
 	}
@@ -54,29 +53,19 @@ func (l *lobby) Stats(now time.Time) stats.Snapshot {
 	}
 	slices.SortFunc(races, func(a, b *raceSession) int { return a.seq - b.seq })
 	for _, race := range races {
-		for _, account := range race.accounts {
-			online[account], busy[account] = true, true
+		for _, name := range race.names {
+			key := strings.ToLower(name)
+			online[key], busy[key] = true, true
 		}
 		snap.Lobbies = append(snap.Lobbies, stats.Lobby{ID: "race-" + strconv.Itoa(race.seq), Playing: true,
 			Players: 2, MaxPlayers: 2, GameType: "Head-to-head", StartedAt: race.started})
 	}
-	delete(online, 0)
-	delete(busy, 0)
 	snap.PlayersOnline, snap.PlayersInLobbies = len(online), len(busy)
 	return snap
 }
 
 // racing reports whether race is still in progress: no result has been
-// recorded, it has not expired, and neither driver is back in the lobby on a
-// later session (a reconnect to report, or a newer race).
+// recorded, no later sign-in or newer race has ended it, and it has not expired.
 func (l *lobby) racing(race *raceSession, now time.Time) bool {
-	if race.reported || !now.Before(race.expires) {
-		return false
-	}
-	for _, name := range race.names {
-		if p := l.online[strings.ToLower(name)]; p != nil && p.race != race {
-			return false
-		}
-	}
-	return true
+	return !race.reported && !race.ended && now.Before(race.expires)
 }

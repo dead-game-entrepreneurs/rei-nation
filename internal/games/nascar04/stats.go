@@ -22,11 +22,12 @@ type raceSession struct {
 	expires      time.Time
 	release      []func()
 	releaseTimer *time.Timer
-	// seq, accounts, started and reported feed the stats document (public.go).
+	// seq, started, reported and ended feed the stats document (public.go);
+	// ended marks a race a later sign-in or newer race finished.
 	seq      int
-	accounts [2]int64
 	started  time.Time
 	reported bool
+	ended    bool
 }
 
 const raceReportRelayGrace = 90 * time.Second
@@ -52,6 +53,7 @@ func (l *lobby) startRace(a, b *player, now time.Time) *raceSession {
 		if recent := l.races[p.personaID]; len(recent) > 0 {
 			previous := recent[len(recent)-1]
 			previous.stop()
+			previous.ended = true
 			// WHEN identifies the match even when the same pair immediately rematches.
 			when = max(when, previous.when+1)
 		}
@@ -60,8 +62,7 @@ func (l *lobby) startRace(a, b *player, now time.Time) *raceSession {
 	rand.Read(id[:])
 	l.nextRace++
 	race := &raceSession{id: hex.EncodeToString(id[:]), names: [2]string{a.persona, b.persona},
-		when: when, expires: now.Add(2 * time.Hour), seq: l.nextRace,
-		accounts: [2]int64{a.account.ID, b.account.ID}, started: now}
+		when: when, expires: now.Add(2 * time.Hour), seq: l.nextRace, started: now}
 	for _, p := range [2]*player{a, b} {
 		l.races[p.personaID] = append(l.races[p.personaID], race)
 		p.race = race

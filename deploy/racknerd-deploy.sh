@@ -60,6 +60,13 @@ bundled=
 if compose config --services | grep -x postgres > /dev/null; then
   bundled=1
 fi
+# A URL with the profile on would back up the idle bundled database instead of
+# the one the server uses; refuse that combination.
+external_url() { grep -Eq '^REI_NATION_DATABASE_URL=["'"'"']?[^"'"'"'[:space:]]' "$root/.env"; }
+if [[ -n $bundled ]] && external_url; then
+  echo 'REI_NATION_DATABASE_URL is set while the bundled postgres profile is on; set COMPOSE_PROFILES= or clear the URL' >&2
+  exit 1
+fi
 # Each step is chained: set -e does not apply inside `if ! dump`.
 dump() {
   if [[ -n $bundled ]]; then

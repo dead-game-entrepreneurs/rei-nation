@@ -182,11 +182,18 @@ func TestStatsCountPlayersAndRacesWithoutNames(t *testing.T) {
 	}, 3*time.Second, 20*time.Millisecond, "the created room should close and the race stay listed")
 
 	// A driver back in the lobby ends the race.
-	enter(t, nascartest.Dial(t, addr), accounts[0], personas[0], nascartest.EncodePassword(t, "synthetic"), false)
+	back := enter(t, nascartest.Dial(t, addr), accounts[0], personas[0], nascartest.EncodePassword(t, "synthetic"), false)
 	doc, afterBody := fetch(t, list)
 	require.Len(t, doc.Games[0].Lobbies, 4)
 	require.Equal(t, 1, doc.Games[0].PlayersOnline)
 	require.Zero(t, doc.Games[0].PlayersInLobbies)
+	// It stays over when that later socket closes too.
+	back.Conn.Close()
+	require.Eventually(t, func() bool {
+		doc, _ = fetch(t, list)
+		return doc.Games[0].PlayersOnline == 0
+	}, 3*time.Second, 20*time.Millisecond)
+	require.Len(t, doc.Games[0].Lobbies, 4)
 
 	private := append(append(append([]string{roomName, proposal, "127.0.0.1"}, accounts...), personas...), mails...)
 	for _, b := range [][]byte{body, raceBody, afterBody} {

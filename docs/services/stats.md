@@ -36,12 +36,17 @@ adapter, which fills them only where its notes or client code establish what a
 value means and leaves them empty (`null`) otherwise. The encoder trims text to
 the schema's limits and drops attribute keys or values it does not allow.
 
-| Title | Players online | Lobbies | Notes |
+`players_online` counts live sessions, one per connected console. A console
+holds several sockets (lobby and Messenger, or FESL, Theater and Messenger) and
+signs in as one persona at a time, so each title folds its sockets into one
+session per persona (or per FESL connection), never per account.
+
+| Title | One session is | Lobbies | Notes |
 | --- | --- | --- | --- |
-| `nascar04` | lobby sessions, Messenger sessions and drivers in a race | the rooms, then head-to-head races | [Stats](../games/nascar04/online-map.md#stats) |
-| `gera` | live FESL keys and signed-in Theater sessions | Theater's hosted games | [Stats](../games/gera/online-map.md#stats) |
-| `tsfp` | signed-in FESL sessions | Theater's hosted games | [Stats](../games/tsfp/online-map.md#stats) |
-| `tsbo` | lobby sessions and Sims on a visit | the five neighbourhood rooms, then visits | [Stats](../games/tsbo/online-map.md#stats) |
+| `nascar04` | a persona with a lobby socket, a Messenger socket or a seat in a race | the rooms, then head-to-head races | [Stats](../games/nascar04/online-map.md#stats) |
+| `gera` | a logged-in FESL connection (its latest key), or a Theater connection whose persona has none | Theater's hosted games | [Stats](../games/gera/online-map.md#stats) |
+| `tsfp` | a FESL connection signed in to an account | Theater's hosted games | [Stats](../games/tsfp/online-map.md#stats) |
+| `tsbo` | a persona with a lobby socket or on a visit | the five neighbourhood rooms, then visits | [Stats](../games/tsbo/online-map.md#stats) |
 
 ## Privacy
 

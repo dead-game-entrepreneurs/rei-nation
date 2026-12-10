@@ -147,10 +147,16 @@ func (f *fesl) Handle(ctx context.Context, c *aries.Client, in aries.Frame) {
 	}
 }
 
-// setAccount records s's signed-in account under f.mu, which Stats reads.
+// setAccount and setPersona record s's identity under f.mu, which Stats reads.
 func (f *fesl) setAccount(s *feslSession, account int64) {
 	f.mu.Lock()
 	s.account = account
+	f.mu.Unlock()
+}
+
+func (f *fesl) setPersona(s *feslSession, p storage.Persona) {
+	f.mu.Lock()
+	s.persona = p
 	f.mu.Unlock()
 }
 
@@ -255,7 +261,8 @@ func (f *fesl) account(ctx context.Context, s *feslSession, command string, valu
 		return []string{}
 	case "login":
 		f.setAccount(s, 0)
-		s.persona, s.maps = storage.Persona{}, nil
+		f.setPersona(s, storage.Persona{})
+		s.maps = nil
 		s.fragments = nil
 		f.resetRankConnection(ctx, s, true)
 		a, found, err := store.Account(ctx, name)
@@ -272,7 +279,8 @@ func (f *fesl) account(ctx context.Context, s *feslSession, command string, valu
 		return []string{"lkey", f.keys.issue(storage.Persona{}), "userId", strconv.FormatInt(a.ID, 10)}
 	case "logout":
 		f.setAccount(s, 0)
-		s.persona, s.maps = storage.Persona{}, nil
+		f.setPersona(s, storage.Persona{})
+		s.maps = nil
 		s.fragments = nil
 		f.resetRankConnection(ctx, s, false)
 		return []string{}
@@ -295,12 +303,13 @@ func (f *fesl) account(ctx context.Context, s *feslSession, command string, valu
 			return failure("99")
 		}
 		if command == "loginsubaccount" {
-			s.persona, s.maps = storage.Persona{}, nil
+			f.setPersona(s, storage.Persona{})
+			s.maps = nil
 			s.fragments = nil
 			f.resetRankConnection(ctx, s, true)
 			for _, p := range personas {
 				if strings.EqualFold(p.Name, name) {
-					s.persona = p
+					f.setPersona(s, p)
 					return []string{"lkey", f.keys.issue(p), "userId", strconv.FormatInt(p.ID, 10)}
 				}
 			}

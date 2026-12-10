@@ -69,4 +69,25 @@ func TestStatsReportTheaterGamesWithoutNames(t *testing.T) {
 	for _, body := range [][]byte{before, after} {
 		statstest.RequireAbsent(t, body, "Golden Lounge", "HostPersona", "JoinPersona", "Bystander", "127.0.0.1")
 	}
+
+	// The host's connection re-authenticates as another persona: the game's
+	// copied host is no longer online, so only the entered guest is in a game.
+	host.send("USER", field("tid", "9"), field("lkey", s.issueKey(identity{accountID: 4, personaID: 40, personaName: "Other"})))
+	expectReply(t, host.read(), "USER", msgOK)
+	g, _ = snapshot()
+	require.Equal(t, 3, g.PlayersOnline)
+	require.Equal(t, 1, g.PlayersInLobbies)
+}
+
+func TestStatsCountTheLatestLoginOnAConnection(t *testing.T) {
+	s := newTestServer(t)
+	c := &aries.Client{}
+	s.issueSessionKey(c, identity{accountID: 1, personaName: "first"})
+	s.issueSessionKey(c, identity{accountID: 2, personaName: "second"})
+	require.Equal(t, 1, s.Stats(time.Now()).PlayersOnline)
+	s.issueSessionKey(c, identity{accountID: 2, personaID: 20, personaName: "persona"})
+	s.issueSessionKey(&aries.Client{}, identity{accountID: 2, personaID: 21, personaName: "other console"})
+	require.Equal(t, 2, s.Stats(time.Now()).PlayersOnline, "one session per connected console")
+	s.revokeKeys(c, keyGrace)
+	require.Equal(t, 1, s.Stats(time.Now()).PlayersOnline, "a key in its reconnect grace is not a session")
 }

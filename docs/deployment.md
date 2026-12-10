@@ -75,10 +75,23 @@ rights.
 3. `docker compose up -d --wait` starts only the server, which migrates the
    new database at startup.
 
-To move an existing installation, stop the server, take a dump with the
-bundled database ([backup and restore](#backup-and-restore)), switch `.env` as
-above, restore the dump with the external restore below, and start the server.
-The bundled volume stays until you remove it.
+To move an existing installation, dump the bundled database, switch `.env`
+as above, load the dump into the empty external database and start the same
+release again:
+
+```sh
+docker compose stop rei-nation
+docker compose exec -T postgres pg_dump -U eanation -Fc eanation > eanation.dump
+# Edit .env: COMPOSE_PROFILES=, REI_NATION_DATABASE_URL and POSTGRES_PASSWORD.
+docker compose run --rm --no-deps -T pg-client 'set -e; pg_restore --no-owner --no-privileges -f /tmp/restore.sql
+  exec psql -q -1 -v ON_ERROR_STOP=1 -d "$REI_NATION_DATABASE_URL" -o /dev/null -f /tmp/restore.sql' < eanation.dump
+docker compose up -d --wait rei-nation
+```
+
+The bundled volume stays until you remove it. The deploy and backup scripts
+refuse an `.env` that sets `REI_NATION_DATABASE_URL` while the `postgres`
+profile is on, since the server would use the URL and the scripts would dump
+the idle bundled database.
 
 The `pg-client` Compose service is a throwaway `postgres:18` client on the host
 network with the server's URL and password; the scripts below run `pg_dump`,
@@ -214,10 +227,13 @@ dump=$1
 exec 9>deploy.lock && flock 9
 compose() { docker compose --env-file .env "$@"; }
 pg() { compose run --rm --no-deps -T pg-client "$1"; }
+# Convert the whole dump first; only then drop and load it in one transaction.
+restore='set -e; pg_restore --no-owner --no-privileges -f /tmp/restore.sql
+  exec psql -q -1 -v ON_ERROR_STOP=1 -d "$REI_NATION_DATABASE_URL" -o /dev/null \
+    -c "DROP OWNED BY CURRENT_USER" -f /tmp/restore.sql'
 pg 'exec pg_restore --list' < "$dump" > /dev/null   # check before dropping
 compose stop rei-nation < /dev/null
-pg '{ echo "DROP OWNED BY CURRENT_USER;"; pg_restore --no-owner --no-privileges -f -; } |
-  exec psql -q -1 -v ON_ERROR_STOP=1 -d "$REI_NATION_DATABASE_URL" -o /dev/null' < "$dump"
+pg "$restore" < "$dump"
 REI_NATION_IMAGE=rei-nation:rollback compose up -d --no-build --wait --wait-timeout 90 rei-nation
 rm -f recovery-required
 RESTORE

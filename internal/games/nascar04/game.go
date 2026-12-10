@@ -406,6 +406,10 @@ func (l *lobby) enterLobby(ctx context.Context, p *player, identity storage.Pers
 			delete(l.online, oldKey)
 		}
 		p.messengerLostAt = time.Time{}
+		// A new lobby session after a race (the reconnect to report) ends it for stats.
+		for _, race := range l.races[identity.ID] {
+			race.ended = true
+		}
 		var token [32]byte
 		rand.Read(token[:])
 		p.lkey = hex.EncodeToString(token[:])

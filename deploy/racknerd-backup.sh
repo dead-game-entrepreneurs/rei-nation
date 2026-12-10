@@ -17,7 +17,14 @@ fi
 compose() {
   (cd "$root" && docker compose --env-file .env "$@")
 }
+# A URL with the profile on would back up the idle bundled database instead of
+# the one the server uses; refuse that combination.
+external_url() { grep -Eq '^REI_NATION_DATABASE_URL=["'"'"']?[^"'"'"'[:space:]]' "$root/.env"; }
 if compose config --services | grep -x postgres > /dev/null; then
+  if external_url; then
+    echo 'REI_NATION_DATABASE_URL is set while the bundled postgres profile is on; not backing up' >&2
+    exit 1
+  fi
   compose exec -T postgres pg_dump -U eanation -d eanation -Fc < /dev/null > "$staging/eanation.dump"
   compose exec -T postgres pg_restore --list < "$staging/eanation.dump" > /dev/null
 else

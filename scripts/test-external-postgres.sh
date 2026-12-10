@@ -43,7 +43,7 @@ cleanup() {
     "${compose[@]}" logs --no-color || true
   fi
   "${compose[@]}" down --volumes || true
-  docker rm -f "$database" >/dev/null 2>&1 || true
+  docker rm -fv "$database" >/dev/null 2>&1 || true
   if docker image inspect "$REI_NATION_IMAGE" >/dev/null 2>&1; then
     docker image rm "$REI_NATION_IMAGE" >/dev/null
   fi
@@ -95,8 +95,21 @@ pg_client 'exec pg_restore --list' < "$workdir/eanation.dump" | grep 'TABLE DATA
 # Restore, as docs/deployment.md does in external mode, after a change to roll back.
 "${compose[@]}" stop rei-nation
 pg_client 'exec psql -q -v ON_ERROR_STOP=1 -d "$REI_NATION_DATABASE_URL" -c "CREATE TABLE eanation.after_dump ()"' < /dev/null
-pg_client '{ echo "DROP OWNED BY CURRENT_USER;"; pg_restore --no-owner --no-privileges -f -; } |
-  exec psql -q -1 -v ON_ERROR_STOP=1 -d "$REI_NATION_DATABASE_URL" -o /dev/null' < "$workdir/eanation.dump"
+restore='set -e; pg_restore --no-owner --no-privileges -f /tmp/restore.sql
+  exec psql -q -1 -v ON_ERROR_STOP=1 -d "$REI_NATION_DATABASE_URL" -o /dev/null \
+    -c "DROP OWNED BY CURRENT_USER" -f /tmp/restore.sql'
+# A truncated dump fails in pg_restore and must leave the database untouched.
+head -c 4096 "$workdir/eanation.dump" > "$workdir/truncated.dump"
+if pg_client "$restore" < "$workdir/truncated.dump" 2>/dev/null; then
+  printf 'A truncated dump was restored.\n' >&2
+  exit 1
+fi
+tables=$(pg_client 'exec psql -tA -d "$REI_NATION_DATABASE_URL" -c "SELECT count(*) FROM pg_tables WHERE schemaname = '"'"'eanation'"'"' AND tablename = '"'"'after_dump'"'"'"' < /dev/null)
+if [[ $tables != 1 ]]; then
+  printf 'A failed restore changed the database.\n' >&2
+  exit 1
+fi
+pg_client "$restore" < "$workdir/eanation.dump"
 tables=$(pg_client 'exec psql -tA -d "$REI_NATION_DATABASE_URL" -c "SELECT count(*) FROM pg_tables WHERE schemaname = '"'"'eanation'"'"' AND tablename = '"'"'after_dump'"'"'"' < /dev/null)
 if [[ $tables != 0 ]]; then
   printf 'The restore kept a table created after the dump.\n' >&2

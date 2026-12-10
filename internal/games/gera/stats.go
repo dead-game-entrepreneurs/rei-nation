@@ -1,24 +1,31 @@
 package gera
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"time"
 
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/service/stats"
 )
 
-// Stats reports signed-in accounts and Theater's hosted games for the public
-// stats document. The game's B- attributes are not decoded yet, so mode and
-// map stay unknown; see docs/games/gera/online-map.md#stats.
+// Stats reports live sessions and Theater's hosted games for the public stats
+// document. A session is a logged-in FESL connection, identified by its latest
+// key, or a Theater connection whose persona has none; a console holds one
+// persona at a time, so each persona counts once. The game's B- attributes are
+// not decoded yet; see docs/games/gera/online-map.md#stats.
 func (s *server) Stats(time.Time) stats.Snapshot {
 	var snap stats.Snapshot
-	online := make(map[int64]bool)
-	// A key with no expiry belongs to a live FESL connection.
+	online := make(map[string]bool)
 	s.keysMu.Lock()
-	for _, e := range s.keys {
-		if e.expires.IsZero() && e.id.accountID != 0 {
-			online[e.id.accountID] = true
+	for c, keys := range s.clientKeys {
+		// A later login on the same connection supersedes its earlier keys.
+		if len(keys) == 0 {
+			continue
+		}
+		if e, ok := s.keys[keys[len(keys)-1]]; ok {
+			online[sessionKey(e.id, c)] = true
 		}
 	}
 	s.keysMu.Unlock()
@@ -26,12 +33,12 @@ func (s *server) Stats(time.Time) stats.Snapshot {
 	h := s.theater
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, t := range h.sessions {
-		if t.authed && t.id.accountID != 0 {
-			online[t.id.accountID] = true
+	for c, t := range h.sessions {
+		if t.authed {
+			online[sessionKey(t.id, c)] = true
 		}
 	}
-	playing := make(map[int64]bool)
+	playing := make(map[string]bool)
 	ids := make([]int, 0, len(h.games))
 	for id := range h.games {
 		ids = append(ids, id)
@@ -40,15 +47,13 @@ func (s *server) Stats(time.Time) stats.Snapshot {
 	for _, id := range ids {
 		g := h.games[id]
 		players := 1
-		playing[g.host.accountID] = true
+		playing[personaKey(g.host.personaID)] = true
 		for pid, p := range g.players {
 			if pid == 1 || !p.entered {
 				continue
 			}
 			players++
-			if t := h.sessions[p.writer]; t != nil && t.id.accountID != 0 {
-				playing[t.id.accountID] = true
-			}
+			playing[personaKey(p.uid)] = true
 		}
 		snap.Lobbies = append(snap.Lobbies, stats.Lobby{
 			ID: "game-" + strconv.Itoa(g.gid), Players: players, MaxPlayers: g.max,
@@ -56,8 +61,22 @@ func (s *server) Stats(time.Time) stats.Snapshot {
 			Attributes: map[string]any{"joinable": g.join != "C"},
 		})
 	}
-	delete(playing, 0)
+	for key := range playing {
+		// A host that re-authenticated as another persona leaves a stale copy.
+		if online[key] {
+			snap.PlayersInLobbies++
+		}
+	}
 	snap.PlayersOnline = len(online)
-	snap.PlayersInLobbies = len(playing)
 	return snap
+}
+
+func personaKey(id int64) string { return "p" + strconv.FormatInt(id, 10) }
+
+// sessionKey names a session by persona, or by connection before one is chosen.
+func sessionKey(id identity, c *aries.Client) string {
+	if id.personaID != 0 {
+		return personaKey(id.personaID)
+	}
+	return fmt.Sprintf("c%p", c)
 }

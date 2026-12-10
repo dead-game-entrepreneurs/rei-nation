@@ -53,7 +53,7 @@ repo keeps test fixtures) and validate responses against it in a test.
 | `generated_at` | UTC RFC 3339 time the snapshot was taken. |
 | `games[]` | One entry per **enabled** title, in registration order, even with nobody online. |
 | `slug`, `name`, `platform` | The title's slug, display name and platform as the README lists them. |
-| `players_online` | Players signed in to this title right now (distinct accounts with a live session). |
+| `players_online` | Players signed in to this title right now, counted as live sessions (one per connected client, so players sharing an anonymous account each count). A title that matches a different in-game "online" count states its rule in its Stats section. |
 | `players_in_lobbies` | Of those, how many are in a lobby, room or match. |
 | `lobbies[]` | Every open lobby, room or match players can see or are in. Empty array when none. |
 | `id` | Opaque string, stable for the lobby's lifetime (a counter is fine). Never derived from a name. |

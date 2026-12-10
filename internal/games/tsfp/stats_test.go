@@ -18,11 +18,13 @@ import (
 func TestStatsReportTheaterGamesWithoutNames(t *testing.T) {
 	f := Definition("", "", "").New(title.Env{PublicIP: netip.MustParseAddr("192.0.2.10"),
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}).(*fesl)
-	// Two signed-in FESL sessions; Stats needs only their accounts.
-	for _, account := range []int64{11, 12} {
+	// Three signed-in FESL sessions: the host and guest personas, and a second
+	// console on the host's account that stays out of Theater.
+	for i, persona := range []storage.Persona{{ID: 1, Name: "HostPersona"}, {ID: 2, Name: "GuestPersona"}, {ID: 3, Name: "Idle"}} {
 		s := &feslSession{}
 		f.clients[&aries.Client{}] = s
-		f.setAccount(s, account)
+		f.setAccount(s, []int64{11, 12, 11}[i])
+		f.setPersona(s, persona)
 	}
 	ln := loopbackListener(t)
 	runListener(t, ln, f.theater)
@@ -55,7 +57,7 @@ func TestStatsReportTheaterGamesWithoutNames(t *testing.T) {
 		return doc.Games[0], body
 	}
 	g, before := snapshot()
-	require.Equal(t, 2, g.PlayersOnline)
+	require.Equal(t, 3, g.PlayersOnline, "one session per connected console")
 	require.Equal(t, 1, g.PlayersInLobbies, "the host's self-join is not a second player")
 	require.Len(t, g.Lobbies, 1)
 	require.Equal(t, "game-"+gid, g.Lobbies[0].ID)

@@ -85,6 +85,14 @@ func TestStatsReportRoomsAndVisitsWithoutNames(t *testing.T) {
 	require.Len(t, g.Lobbies, 5)
 	require.Equal(t, 1, g.PlayersOnline)
 	require.Zero(t, g.PlayersInLobbies)
+	// The visit stays over once the returning socket closes too.
+	back.c.Close()
+	require.Eventually(t, func() bool {
+		g, _ = snapshot()
+		return g.PlayersOnline == 0
+	}, 3*time.Second, 20*time.Millisecond)
+	require.Len(t, g.Lobbies, 5)
+	require.Zero(t, g.PlayersInLobbies)
 
 	for _, body := range [][]byte{inRoom, visiting, after} {
 		statstest.RequireAbsent(t, body, "visit-host-acct", "visit-guest-acct", "Hostsim", "Guestsim", "127.0.0.1")
@@ -92,9 +100,10 @@ func TestStatsReportRoomsAndVisitsWithoutNames(t *testing.T) {
 }
 
 func TestVisitsExpire(t *testing.T) {
-	l := &lobby{online: map[string]*player{}}
 	s := &peerSession{personas: [2]string{"a", "b"}, started: time.Now().Add(-sessionLifetime - time.Second)}
-	require.False(t, l.visiting(s, time.Now()))
+	require.False(t, visiting(s, time.Now()))
 	s.started = time.Now()
-	require.True(t, l.visiting(s, time.Now()))
+	require.True(t, visiting(s, time.Now()))
+	s.ended = true
+	require.False(t, visiting(s, time.Now()))
 }
