@@ -12,24 +12,41 @@ reviews:
   path_instructions:
     - path: "**/*.go"
       instructions: |
-        Follow AGENTS.md and check the ordinary entry point. Flag concrete
-        correctness, compatibility, security, and test gaps. Prefer idiomatic
-        Go, clear ownership, small interfaces at existing boundaries, wrapped
-        errors where context matters, bounded I/O, and cancellation and cleanup
-        on every exit path. Check races, lock order, and concurrent shutdown.
-        Reuse a shared package when its contract already fits. Keep packet and
-        game policy in the title adapter. Extract new shared code for real
-        callers with the same behavior and a testable contract. Flag new or
-        edited handwritten code comments longer than two lines. Put longer
-        compatibility rationale in the title's notes and link to it from code.
-    - path: "{cmd/**,internal/{app,game,protocol,connectivity,storage,games}/**}"
+        Follow AGENTS.md and docs/architecture.md and check the ordinary entry
+        point. Flag concrete correctness, compatibility, security, and test
+        gaps. Prefer idiomatic Go, clear ownership, small consumer-side
+        interfaces, wrapped errors where context matters, bounded I/O, and
+        cancellation and cleanup on every exit path. Check races, lock order
+        (the NASCAR lobby lock before its Messenger lock), and concurrent
+        shutdown; shared services never call back into a title under their own
+        lock. Keep shared behavior in internal/service/<name> and wire formats
+        and game policy in internal/games/<key>; a shared service must not
+        check a title's key. Extract shared code only for real callers with the
+        same tested contract. Flag new or edited handwritten code comments
+        longer than two lines; put longer rationale in docs/games/<key>/ or
+        docs/services/ and link to it.
+    - path: "{cmd/**,internal/**}"
       instructions: |
-        Check input and frame bounds, session and title authorization, safe
-        defaults, and redacted logs. Legacy transport is scoped to clients that
-        require it. Flag credentials or keys in code, fixtures, or logs.
-        For persistence changes, check parameterized queries, upgrade compatibility,
-        transaction boundaries, and duplicate or retried writes.
-    - path: "{cmd/**,internal/{app,game,connectivity,protocol,games}/**,configs/**,compose.yaml,.env.example,README.md,docs/games/**}"
+        Check input and frame bounds, session and title authorization, and safe
+        defaults. Legacy transport is scoped to clients that require it.
+        Logging follows docs/logging.md: client IPs and account and persona
+        names are expected in logs, one info line per meaningful event, frames
+        and per-request detail at debug; flag passwords, message text, keys,
+        tickets or frame bodies in logs, code or fixtures. For persistence
+        changes, check parameterized queries, new numbered migrations (never an
+        edited applied one), upgrade compatibility, transaction boundaries, and
+        duplicate or retried writes. Accounts, personas, friends, blocks and
+        presence are shared by every title; stats, reports and mail are per
+        title.
+    - path: "{tests/**,internal/**/*_test.go,cmd/**/*_test.go}"
+      instructions: |
+        Tests use testify (require by default, assert only where a test keeps
+        going on purpose). Suites that use only a package's public API belong
+        in tests/ mirroring the source path; only tests of unexported internals
+        stay next to the code. Flag identifiers exported only for tests, except
+        in a package's export_test.go. Use synthetic accounts and frames and
+        documentation addresses (private ones only where a LAN case needs them).
+    - path: "{internal/title/**,internal/service/demangler/**,internal/games/**,cmd/rei-relay/**,cmd/tsfp-relay/**,compose.yaml,.env.example,README.md,docs/games/**,docs/deployment.md,docs/ports.md}"
       instructions: |
         For new title support or changes that affect peer connectivity, check
         the actual client handoff. Prefer adaptive relay for Internet play.
@@ -46,13 +63,22 @@ reviews:
         blocked-direct test with the relay reachable when fallback is claimed.
         Flag unsupported or unverified outcomes in status claims.
         For forwarding changes, check admitted peers, expected source and
-        destination ports, shared public IPs and CGNAT, expiry, and failure cleanup.
-    - path: "{.env.example,compose.yaml,Dockerfile,configs/**,.github/workflows/**,scripts/**}"
+        destination ports, shared public IPs and CGNAT, expiry, and failure
+        cleanup. Listener ports follow docs/ports.md.
+    - path: "{.env.example,compose.yaml,Dockerfile,configs/**,deploy/**,.github/workflows/**,scripts/**}"
       instructions: |
-        Check that changed settings agree across code, Compose, and the README.
-        Verify client-facing listener and DNS changes use documentation examples.
-        Check localhost-only database and health exposure, least privilege,
-        credential handling, and isolation of test stacks from live services.
+        Check that changed settings agree across code, Compose, .env.example,
+        docs/deployment.md, docs/ports.md and the README. Client-facing
+        listener and DNS examples use documentation addresses (192.0.2.0/24,
+        198.51.100.0/24, 203.0.113.0/24). Check loopback-only database and
+        health exposure, least privilege, credential handling, backups before
+        migrations, and isolation of test stacks from live services.
+    - path: "{go.mod,Dockerfile,THIRD_PARTY_NOTICES.md,internal/**}"
+      instructions: |
+        When a module is added or upgraded, or code is adapted from another
+        project, check that THIRD_PARTY_NOTICES.md lists it with its license,
+        copyright and version, and that adapted files keep their license
+        header. The project is GPLv3; flag incompatible licenses.
   pre_merge_checks:
     custom_checks:
       - name: Relay support and evidence
@@ -88,5 +114,15 @@ knowledge_base:
   code_guidelines:
     enabled: true
     filePatterns:
+      - files: "docs/architecture.md"
+        applyTo: "internal/**"
+      - files: "docs/logging.md"
+        applyTo: "{cmd/**,internal/**}"
+      - files: "docs/ports.md"
+        applyTo: "{internal/title/**,internal/games/**,compose.yaml,.env.example}"
       - files: "docs/games/nascar04/online-map.md"
         applyTo: "internal/games/nascar04/**"
+      - files: "docs/games/gera/online-map.md"
+        applyTo: "internal/games/gera/**"
+      - files: "docs/games/tsfp/online-map.md"
+        applyTo: "internal/games/tsfp/**"

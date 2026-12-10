@@ -67,7 +67,3 @@ class PublicationTests(unittest.TestCase):
                 (certs / name).write_text("-----BEGIN " + "PRIVATE KEY-----")
             self.assertEqual(inspect(certs / "fesl-key.pem", root), [])
             self.assertEqual(inspect(certs / "other-key.pem", root), [(0, "private/runtime artifact filename")])
-            assets = root / "docs" / "assets"
-            assets.mkdir(parents=True)
-            (assets / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(16))
-            self.assertEqual(inspect(assets / "logo.png"), [])

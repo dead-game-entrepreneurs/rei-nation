@@ -1,7 +1,7 @@
 # Architecture
 
-Rei Nation is one Go process that serves EA Nation's online services to stock
-PS2 clients. Each title is an adapter under `internal/games/<key>` that speaks
+Rei Nation is one Go process that serves EA Nation's online services to unmodified
+game clients (PS2 titles so far). Each title is an adapter under `internal/games/<key>` that speaks
 its client's dialect of Aries or FESL. Behavior several titles need, such as
 the ProtoMangle demangler and Messenger presence, is a shared service under
 `internal/service/<name>`, and all titles share one PostgreSQL database with
@@ -23,6 +23,7 @@ one account per player.
 | `internal/protocol/{aries,fesl,ssl2}` | Aries framing and TCP transport, FESL messages, the SSLv2 transport |
 | `internal/storage` | PostgreSQL queries, transactions and embedded migrations |
 | `tests/` | Public-API suites mirroring the source path; harnesses in `tests/support` |
+| `configs/`, `deploy/`, `scripts/`, `tools/` | DNS examples and the TSFP certificate; deploy, backup and relay files; test and import scripts; the publication audit |
 
 ## Startup
 
@@ -176,7 +177,7 @@ reset on restart.
    `docs/games/<key>/`, labelling what was observed in a retail run, read from
    client code, or is still a candidate.
 2. Create `internal/games/<key>` with `Definition()`: `game.Info` (a key and
-   ports no other title uses), the shared services it composes in
+   ports no other title uses, added to [ports](ports.md)), the shared services it composes in
    `title.Services`, `New`, and `Serve`/`Validate` if its transport or
    settings need them. Reuse `internal/protocol` codecs where the client's
    framing matches and keep field choices in the adapter.
@@ -191,9 +192,8 @@ reset on restart.
    direct failure, otherwise offer forced relay for Internet play, and
    document which routes were verified.
 6. Register it in `definitions()` in `cmd/rei-nation/main.go`, and add its
-   settings to `.env.example`, `compose.yaml` and the README (DNS names, ports,
-   relay options), with a DNS example in `configs/` using documentation
-   addresses.
+   settings to `.env.example`, `compose.yaml` and [deployment](deployment.md),
+   with a DNS example in `configs/` using documentation addresses.
 7. Add its row to the [composition table](services/README.md#composition) and
    the README supported-games, DNS and ports tables, and its status to the
    title's notes.

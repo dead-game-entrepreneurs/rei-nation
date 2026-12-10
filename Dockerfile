@@ -9,17 +9,22 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/rei-nation ./cmd/r
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/tsfp-relay ./cmd/tsfp-relay && \
     install -d -m 0755 /out/tsfp-certs && \
     install -m 0444 configs/tsfp-certs/fesl-cert.pem /out/tsfp-certs/fesl-cert.pem && \
-    install -m 0400 configs/tsfp-certs/fesl-key.pem /out/tsfp-certs/fesl-key.pem
+    install -m 0400 configs/tsfp-certs/fesl-key.pem /out/tsfp-certs/fesl-key.pem && \
+    cp /usr/local/go/LICENSE /out/Go-LICENSE.txt
 
 FROM scratch AS tsfp-relay
 COPY --from=build /out/tsfp-relay /tsfp-relay
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=build /out/Go-LICENSE.txt /licenses/Go-LICENSE.txt
+COPY LICENSE THIRD_PARTY_NOTICES.md /licenses/
 USER 65534:65534
 ENTRYPOINT ["/tsfp-relay"]
 
 FROM scratch AS server
 COPY --from=build /out/rei-nation /rei-nation
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=build /out/Go-LICENSE.txt /licenses/Go-LICENSE.txt
+COPY LICENSE THIRD_PARTY_NOTICES.md /licenses/
 COPY --from=build --chown=65534:65534 /out/tsfp-certs /tsfp-certs
 USER 65534:65534
 EXPOSE 10600/tcp 5000/tcp 3658/tcp 3658/udp 3659/udp 9999/udp
