@@ -191,7 +191,8 @@ reset on restart.
 5. Decide its relay: prefer adaptive relay when the client can retry after a
    direct failure, otherwise offer forced relay for Internet play, and
    document which routes were verified.
-6. Register it in `definitions()` in `cmd/rei-nation/main.go`, and add its
+6. Register it in `definitions()` in `cmd/rei-nation/main.go` and add its key
+   to `defaultGames` in `internal/app` (every title runs by default), and add its
    settings to `.env.example`, `compose.yaml` and [deployment](deployment.md),
    with a DNS example in `configs/` using documentation addresses.
 7. Add its row to the [composition table](services/README.md#composition) and

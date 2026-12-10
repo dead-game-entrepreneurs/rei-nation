@@ -18,7 +18,7 @@ the FESL certificate and key the client expects under `/tsfp-certs`.
 
 ## Startup
 
-1. Set `REI_NATION_GAMES=tsfp` or `REI_NATION_GAMES=nascar04,tsfp` and set
+1. Leave `REI_NATION_GAMES` unset (every title) or include `tsfp`, and set
    `REI_NATION_PUBLIC_IP` to the IPv4 address reachable by the clients.
 2. Redirect `tsfp.fesl.ea.com` to that address. Configure PS2 DNAS with a
    separate service, as for NASCAR.

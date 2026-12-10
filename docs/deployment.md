@@ -11,7 +11,7 @@ lists them with their defaults, and Compose passes each one explicitly.
 | --- | --- | --- |
 | `REI_NATION_PUBLIC_IP` | required | IPv4 address players reach; advertised to every client |
 | `POSTGRES_PASSWORD` | required | Database password; choose a unique one |
-| `REI_NATION_GAMES` | `nascar04,tsfp` | Comma-separated title keys to run (`nascar04`, `gera`, `tsfp`) |
+| `REI_NATION_GAMES` | `nascar04,gera,tsfp,tsbo` (all) | Comma-separated title keys to run (`nascar04`, `gera`, `tsfp`, `tsbo`) |
 | `REI_NATION_BIND` | `0.0.0.0` (Compose) | IPv4 address the listeners bind to |
 | `REI_NATION_HEALTH_PORT` | `8086` | Loopback `/healthz` port |
 | `REI_NATION_PG_PORT` | `55434` | Loopback PostgreSQL port |
