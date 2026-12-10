@@ -10,11 +10,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/connectivity"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/ssl2"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/service"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 )
 
 const (
@@ -28,7 +29,7 @@ type RemoteRelayConfig struct {
 	TokensFile, CertFile, KeyFile string
 }
 
-func Definition(certFile, keyFile, relayAddress string, remote ...RemoteRelayConfig) game.Definition {
+func Definition(certFile, keyFile, relayAddress string, remote ...RemoteRelayConfig) title.Definition {
 	var transport *ssl2.Server
 	var relayIP netip.Addr
 	var relayHub *remoteRelayHub
@@ -40,8 +41,8 @@ func Definition(certFile, keyFile, relayAddress string, remote ...RemoteRelayCon
 	if relayConfig.TokensFile != "" {
 		auxTCP = append(auxTCP, relayControlPort)
 	}
-	return game.Definition{
-		Key: gameKey, TCPPort: feslPort, AuxTCP: auxTCP, UDP: []uint16{theaterPort},
+	return title.Definition{
+		Info: game.Info{Key: gameKey, TCPPort: feslPort, AuxTCP: auxTCP, UDP: []uint16{theaterPort}},
 		Validate: func(publicIP netip.Addr) error {
 			var err error
 			transport, err = ssl2.Load(certFile, keyFile)
@@ -76,7 +77,7 @@ func Definition(certFile, keyFile, relayAddress string, remote ...RemoteRelayCon
 			}
 			return socket.Close()
 		},
-		New: func(opts game.Options) game.Runtime {
+		New: func(opts title.Env) title.Runtime {
 			keys := &loginKeys{keys: make(map[string]sessionKey)}
 			log := opts.Log
 			if log == nil {
@@ -91,11 +92,12 @@ func Definition(certFile, keyFile, relayAddress string, remote ...RemoteRelayCon
 			f.theater.log = log
 			f.messenger = newMessenger(keys, opts.Store)
 			f.messenger.log = log
+			f.messenger.hub = opts.Presence
 			f.content, _ = opts.Store.(storage.TSFPStore)
 			f.ranking, _ = opts.Store.(storage.TSFPRankStore)
 			return f
 		},
-		Serve: func(ctx context.Context, ln net.Listener, h game.Runtime) error {
+		Serve: func(ctx context.Context, ln net.Listener, h title.Runtime) error {
 			return aries.ServeTransport(ctx, ln, h, aries.Transport{
 				Upgrade: transport.Accept, Heartbeat: packet("fsys", "TXN", "Ping"),
 				HeartbeatInterval: time.Minute, ReadTimeout: 300 * time.Second,
@@ -113,7 +115,7 @@ func (f *fesl) Services() []func(context.Context) error {
 			})
 		},
 		func(ctx context.Context) error {
-			return connectivity.ServeUDP(ctx, f.opts.UDP[theaterPort], f.theater.echo)
+			return service.ServeUDP(ctx, f.opts.UDP[theaterPort], f.theater.echo)
 		},
 		func(ctx context.Context) error {
 			ln := f.opts.AuxTCP[messengerPort]
@@ -121,6 +123,14 @@ func (f *fesl) Services() []func(context.Context) error {
 				aries.Transport{InitialReadTimeout: 20 * time.Second})
 		},
 		func(ctx context.Context) error { return f.theater.sweep(ctx, f.opts.UDP[theaterPort]) },
+	}
+	if f.messenger.store != nil && f.messenger.hub != nil {
+		services = append(services, func(ctx context.Context) error {
+			stop := f.messenger.hub.Watch(gameKey, f.messenger.remotePresence)
+			<-ctx.Done()
+			stop()
+			return nil
+		})
 	}
 	if f.theater.relayHub != nil {
 		services = append(services, func(ctx context.Context) error {

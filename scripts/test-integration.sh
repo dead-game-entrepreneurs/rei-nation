@@ -44,4 +44,4 @@ export REI_NATION_TEST_RELAY_ADDR="$REI_NATION_BIND"
 export REI_NATION_TEST_PUBLIC_IP="$REI_NATION_PUBLIC_IP"
 export REI_NATION_TEST_DATABASE_URL="postgres://eanation:$POSTGRES_PASSWORD@127.0.0.1:$REI_NATION_PG_PORT/eanation?sslmode=disable"
 
-go test -race ./internal/games/nascar04 ./internal/games/tsfp -count=1 -v
+go test -race ./internal/games/nascar04 ./tests/games/nascar04 ./internal/games/tsfp -count=1 -v

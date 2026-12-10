@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
 )
 
@@ -14,19 +16,13 @@ func TestRaceLookupAfterRematch(t *testing.T) {
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	first := l.startRace(host, guest, now)
 	second := l.startRace(host, guest, now)
-	if first.when == second.when {
-		t.Fatal("rematch reused an admission timestamp")
-	}
+	require.NotEqual(t, first.when, second.when, "rematch reused an admission timestamp")
 	rejoined := &player{personaID: host.personaID}
-	if got := l.raceForReport(rejoined, "2026.1.2 3:04:05", now); got != first {
-		t.Fatal("after reconnect the retail timestamp did not select the first race")
-	}
-	if got := l.raceForReport(rejoined, strconv.FormatInt(second.when, 10), now); got != second {
-		t.Fatal("the rematch timestamp did not select the second race")
-	}
-	if got := l.raceForReport(rejoined, "2026.1.2 3:04:05", first.expires); got != nil {
-		t.Fatal("expired race remained eligible")
-	}
+	require.Same(t, first, l.raceForReport(rejoined, "2026.1.2 3:04:05", now),
+		"after reconnect the retail timestamp did not select the first race")
+	require.Same(t, second, l.raceForReport(rejoined, strconv.FormatInt(second.when, 10), now),
+		"the rematch timestamp did not select the second race")
+	require.Nil(t, l.raceForReport(rejoined, "2026.1.2 3:04:05", first.expires), "expired race remained eligible")
 }
 
 func TestReportBindsToRaceAndNormalizesReplay(t *testing.T) {
@@ -38,28 +34,31 @@ func TestReportBindsToRaceAndNormalizesReplay(t *testing.T) {
 	}
 	report, key, ok := parseReport(race, f)
 	rows := report.Rows
-	if !ok || rows[0].Name != "Bob" || rows[1].Name != "Alice" {
-		t.Fatalf("rows=%+v valid=%v", rows, ok)
-	}
+	require.True(t, ok, "rows=%+v", rows)
+	require.Equal(t, "Bob", rows[0].Name)
+	require.Equal(t, "Alice", rows[1].Name)
 	var total storage.RaceTotals
 	total.Add(rows[1], rows[0], 10)
 	total.Add(storage.RaceRow{DisconnectTime: 200}, rows[0], 101)
-	if total.Starts != 2 || total.Wins != 1 || total.Losses != 1 || total.DNFs != 1 || total.Streak != -1 ||
-		total.Poles != 1 || total.Led != 5 || total.BestFinish != 1 || total.RaceWins != 1 {
-		t.Fatalf("totals=%+v", total)
-	}
+	require.Equal(t, int64(2), total.Starts, "totals=%+v", total)
+	require.Equal(t, int64(1), total.Wins, "totals=%+v", total)
+	require.Equal(t, int64(1), total.Losses, "totals=%+v", total)
+	require.Equal(t, int64(1), total.DNFs, "totals=%+v", total)
+	require.Equal(t, int64(-1), total.Streak, "totals=%+v", total)
+	require.Equal(t, int64(1), total.Poles, "totals=%+v", total)
+	require.Equal(t, int64(5), total.Led, "totals=%+v", total)
+	require.Equal(t, int64(1), total.BestFinish, "totals=%+v", total)
+	require.Equal(t, int64(1), total.RaceWins, "totals=%+v", total)
 	f["NAME0"], f["NAME1"] = "Alice", "Bob"
-	if _, reversed, ok := parseReport(race, f); !ok || reversed != key {
-		t.Fatal("reordered player report got a new fingerprint")
-	}
+	_, reversed, ok := parseReport(race, f)
+	require.True(t, ok, "reordered player report rejected")
+	require.Equal(t, key, reversed, "reordered player report got a new fingerprint")
 	f["NAME0"] = "Bob"
-	if _, _, ok := parseReport(race, f); ok {
-		t.Fatal("duplicate persona in malformed guest report accepted")
-	}
+	_, _, ok = parseReport(race, f)
+	require.False(t, ok, "duplicate persona in malformed guest report accepted")
 	f["NAME0"] = "Other"
-	if _, _, ok := parseReport(race, f); ok {
-		t.Fatal("report awarded a result to a nonparticipant")
-	}
+	_, _, ok = parseReport(race, f)
+	require.False(t, ok, "report awarded a result to a nonparticipant")
 }
 
 func TestRetailAbortReport(t *testing.T) {
@@ -72,21 +71,26 @@ func TestRetailAbortReport(t *testing.T) {
 				"STARTPOS0": "24", "STARTPOS1": "22", key + "0": "0", key + "1": "2345",
 			}
 			report, fingerprint, ok := parseReport(race, f)
-			if !ok || fingerprint == race.id || report.Elapsed != nil || report.TrackID == nil ||
-				*report.TrackID != 13 || report.Track != f["SET_TRACK"] || report.Settings["SET_NUMAI"] != 41 {
-				t.Fatalf("abort report: %+v, valid=%v", report, ok)
-			}
+			require.True(t, ok, "abort report: %+v", report)
+			require.NotEqual(t, race.id, fingerprint, "abort report: %+v", report)
+			require.Nil(t, report.Elapsed, "abort report: %+v", report)
+			require.NotNil(t, report.TrackID, "abort report: %+v", report)
+			require.Equal(t, int32(13), *report.TrackID, "abort report: %+v", report)
+			require.Equal(t, f["SET_TRACK"], report.Track, "abort report: %+v", report)
+			require.Equal(t, int64(41), report.Settings["SET_NUMAI"], "abort report: %+v", report)
 			var winner, loser storage.RaceTotals
 			winner.Add(report.Rows[0], report.Rows[1], 11)
 			loser.Add(report.Rows[1], report.Rows[0], 2)
-			if winner.Wins != 1 || winner.Top100Wins != 1 || winner.RaceWins != 0 || winner.FinishSamples != 0 ||
-				loser.Losses != 1 || loser.DNFs != 1 || loser.Disconnects+loser.Disqualifications != 1 {
-				t.Fatalf("abort totals: winner=%+v loser=%+v", winner, loser)
-			}
+			require.Equal(t, int64(1), winner.Wins, "abort totals: winner=%+v", winner)
+			require.Equal(t, int64(1), winner.Top100Wins, "abort totals: winner=%+v", winner)
+			require.Equal(t, int64(0), winner.RaceWins, "abort totals: winner=%+v", winner)
+			require.Equal(t, int64(0), winner.FinishSamples, "abort totals: winner=%+v", winner)
+			require.Equal(t, int64(1), loser.Losses, "abort totals: loser=%+v", loser)
+			require.Equal(t, int64(1), loser.DNFs, "abort totals: loser=%+v", loser)
+			require.Equal(t, int64(1), loser.Disconnects+loser.Disqualifications, "abort totals: loser=%+v", loser)
 			delete(f, key+"1")
-			if _, _, ok := parseReport(race, f); ok {
-				t.Fatal("report with neither finish nor abort accepted")
-			}
+			_, _, ok = parseReport(race, f)
+			require.False(t, ok, "report with neither finish nor abort accepted")
 		})
 	}
 }

@@ -6,11 +6,19 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/connectivity"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/service/demangler"
 )
 
+// raceDemangler is what the lobby needs from the shared demangler: race pair
+// lookups, and its UDP port, where guests send race traffic.
+type raceDemangler interface {
+	Admit(id string, host, guest netip.Addr, expires time.Time) (release func(), ok bool)
+	HandleOther(func(from netip.AddrPort, data []byte)) bool
+	Conn() *net.UDPConn
+}
+
 const (
-	guestPort = connectivity.DemanglerPort
+	guestPort = demangler.Port
 	hostPort  = uint16(3659)
 	peerPort  = uint16(9999)
 )

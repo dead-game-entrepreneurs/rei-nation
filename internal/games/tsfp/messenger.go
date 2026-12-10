@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/service/presence"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
 )
 
@@ -23,6 +24,8 @@ type messenger struct {
 	clients  map[*aries.Client]*buddySession
 	delivery map[string]*mailDelivery
 	log      *slog.Logger
+	// hub shares presence with the other titles; nil keeps it local.
+	hub *presence.Hub
 }
 
 type buddySession struct {
@@ -112,8 +115,8 @@ func (m *messenger) Handle(ctx context.Context, c *aries.Client, in aries.Frame)
 		}
 		reply("")
 		if tag == "PADD" {
-			presence, _ := m.presence(buddy.ID)
-			c.Send(presencePacket(buddy.Name, presence))
+			fields, _ := m.effective(buddy)
+			c.Send(presencePacket(buddy.Name, fields))
 		}
 	case "RADD", "RDEL":
 		if strings.EqualFold(f["LIST"], "I") {
@@ -168,7 +171,7 @@ func (m *messenger) queue(ctx context.Context, persona storage.Persona, f map[st
 		(kind != "C" && kind != "A") || strings.ContainsRune(subject, 0) {
 		return "user"
 	}
-	allowed, err := m.store.CanContact(ctx, gameKey, persona.Name, target.Name)
+	allowed, err := m.store.CanContact(ctx, persona.Name, target.Name)
 	if err != nil || !allowed {
 		return "user"
 	}
@@ -276,6 +279,17 @@ func (m *messenger) presence(id int64) (map[string]string, bool) {
 	return presence, latest != 0
 }
 
+// effective is a persona's presence here, else in another title.
+func (m *messenger) effective(p storage.Persona) (map[string]string, bool) {
+	if fields, online := m.presence(p.ID); online {
+		return fields, true
+	}
+	if s, ok := m.hub.Elsewhere(gameKey, p.Name); ok {
+		return s.Fields, true
+	}
+	return nil, false
+}
+
 func presencePacket(name string, f map[string]string) aries.Frame {
 	show := "DISC"
 	if f != nil {
@@ -314,7 +328,7 @@ func (m *messenger) roster(ctx context.Context, c *aries.Client, id, self string
 		}
 	case "I":
 		if m.store != nil {
-			ignored, _ := m.store.Roster(ctx, gameKey, self, "I")
+			ignored, _ := m.store.Roster(ctx, self, "I")
 			for _, name := range ignored {
 				if p, ok := m.target(ctx, name); ok {
 					roster = append(roster, storage.TSFPBuddy{Persona: p})
@@ -329,8 +343,8 @@ func (m *messenger) roster(ctx context.Context, c *aries.Client, id, self string
 	}
 	if strings.EqualFold(f["PRES"], "Y") {
 		for _, b := range roster {
-			if presence, online := m.presence(b.ID); b.State == "S" && online {
-				c.Send(presencePacket(b.Name, presence))
+			if fields, online := m.effective(b.Persona); b.State == "S" && online {
+				c.Send(presencePacket(b.Name, fields))
 			}
 		}
 	}
@@ -386,7 +400,7 @@ func (m *messenger) block(ctx context.Context, self storage.Persona, name, tag s
 			}
 		}
 	}
-	changed, err := m.store.ChangeBuddy(ctx, gameKey, self.Name, other.Name, operation)
+	changed, err := m.store.ChangeBuddy(ctx, self.Name, other.Name, operation)
 	if err != nil || !changed {
 		return "user"
 	}
@@ -421,9 +435,32 @@ func (m *messenger) rosterNotice(to int64, other storage.Persona, change, attr s
 	}
 }
 
+// publishPresence shares self's presence here with the other titles and
+// pushes what its friends should now see.
 func (m *messenger) publishPresence(ctx context.Context, self storage.Persona) {
-	presence, _ := m.presence(self.ID)
-	out := presencePacket(self.Name, presence)
+	fields, online := m.presence(self.ID)
+	if !online {
+		fields = nil
+	}
+	m.hub.Set(gameKey, self.Name, fields)
+	m.pushPresence(ctx, self)
+}
+
+// remotePresence follows a persona's presence in another title while it has
+// none here.
+func (m *messenger) remotePresence(name string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if p, ok := m.target(ctx, name); ok {
+		if _, online := m.presence(p.ID); !online {
+			m.pushPresence(ctx, p)
+		}
+	}
+}
+
+func (m *messenger) pushPresence(ctx context.Context, self storage.Persona) {
+	fields, _ := m.effective(self)
+	out := presencePacket(self.Name, fields)
 	for _, b := range m.friends(ctx, self.Name) {
 		if b.State == "S" {
 			for _, c := range m.online(b.ID, false) {

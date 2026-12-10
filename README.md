@@ -59,11 +59,16 @@ The client owns race simulation. The server handles accounts, rooms, Messenger, 
 | Direct play on a LAN | 🧪 ready for a two-console test |
 | Internet play and the optional UDP relay | 🧪 awaiting WAN and NAT-compatibility tests |
 
-The TSFP adapter uses the retail client's SSLv2 transport, keeps title-specific
-wire behavior under `internal/games/tsfp`, and shares accounts, social storage,
-mail and PostgreSQL infrastructure with the other adapters. See the
+The TSFP adapter uses the retail client's SSLv2 transport and keeps
+title-specific wire behavior under `internal/games/tsfp`. See the
 [TSFP operator guide](docs/games/tsfp/online-map.md) for its service flow and
 remaining validation work.
+
+**One account works in every game.** Accounts, personas, friends, blocks and
+Messenger presence are shared: a friend added in GoldenEye is on your NASCAR
+and TSFP buddy lists, and shows as online while playing another title.
+Statistics, rankings, maps and Messenger mail stay with the game they belong
+to. See [shared accounts](docs/architecture.md#shared-accounts).
 
 ## How it fits together
 
@@ -129,7 +134,7 @@ Allow these ports for the features you use.
 | --- | --- |
 | TCP 10600 | Aries directory and lobby |
 | TCP 5000 | EA Messenger |
-| TCP and UDP 3658 | Shared [ProtoMangle demangler](docs/protomangle.md) for GoldenEye voice chat. It opens at startup whenever NASCAR or GoldenEye is selected, and startup fails if another process holds either socket. NASCAR's race relay also receives guest traffic on UDP 3658. |
+| TCP and UDP 3658 | Shared [ProtoMangle demangler](docs/services/demangler.md) for GoldenEye voice chat. It opens at startup whenever NASCAR or GoldenEye is selected, and startup fails if another process holds either socket. NASCAR's race relay also receives guest traffic on UDP 3658. |
 | UDP 3659, 9999 | NASCAR peer relay |
 | TCP 18070 | TSFP FESL |
 | TCP and UDP 18071 | TSFP Theater and endpoint discovery |
@@ -224,13 +229,21 @@ its one-time importer is intentionally not part of the active server tooling.
 
 ## Development
 
-Use the Go version in [go.mod](go.mod). Run the same checks as GitHub Actions.
+`scripts/go` runs the Go version pinned in [go.mod](go.mod) in Docker, so no
+local Go install is needed. These are the checks GitHub Actions runs:
 
 ```sh
-go test -race ./...
-go vet ./...
-go build -o bin/rei-nation ./cmd/rei-nation
+scripts/go fmt ./...
+scripts/go vet ./...
+scripts/go mod tidy -diff
+scripts/test-postgres -race ./...
+scripts/go build -o bin/rei-nation ./cmd/rei-nation
+scripts/test-integration.sh
 ```
+
+`scripts/go test ./...` is a quick run that skips the PostgreSQL-backed
+tests. `scripts/test-postgres` starts a disposable PostgreSQL container and
+runs every test against it; pass `go test` arguments to narrow it.
 
 Run `scripts/test-integration.sh` on Linux with Docker and OpenSSL to test NASCAR's deployed sockets and TSFP's PostgreSQL-backed service flows in a disposable Compose project. It binds the test stack to loopback. `REI_NATION_TEST_BIND`, `REI_NATION_TEST_PG_PORT`, and `REI_NATION_TEST_HEALTH_PORT` can move the test listeners if their defaults are already in use.
 
@@ -240,7 +253,13 @@ protected `production` GitHub environment, never in the public repository.
 An organization administrator must approve each production job. The SSH key is
 also restricted on each host to the matching script under `deploy/`.
 
-Title adapters live under `internal/games`. `internal/protocol/aries` handles wire framing and TCP connections, `internal/connectivity` handles peer introduction, and `internal/storage` handles PostgreSQL persistence.
+Title adapters live under `internal/games/<key>` and compose the shared
+services under `internal/service` (the ProtoMangle demangler and Messenger
+presence). `internal/server` binds listeners and runs them,
+`internal/protocol` handles Aries, FESL and SSLv2, and `internal/storage`
+holds the PostgreSQL schema and queries. The [architecture](docs/architecture.md)
+and [service pages](docs/services/README.md) describe how they fit together,
+and [AGENTS.md](AGENTS.md) collects the contribution rules.
 
 ## Credits
 

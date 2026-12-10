@@ -340,7 +340,7 @@ Addresses refer to `GE2/GE2RDVD.ELF` (load address `0x106600`).
   endpoint. Otherwise it falls back to the player's normal address.
 - Static: `GE2/IOP/DRTYSCKF.IRX` sends ProtoMangle `version=1.0`, including
   `POST /connectionStatus` with `gameFeatureID`. The wire format is in the
-  [ProtoMangle notes](../../protomangle.md).
+  [demangler service page](../../services/demangler.md).
 - Static: the session ID is `"%ligera%li"` over two players' user IDs, smaller
   first (for example `20gera30`). The IDs are each player's 64-bit `aUserId`
   at offset `0x48` of the game's player record, set by `0x2eab28`.

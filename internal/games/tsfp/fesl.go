@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -22,7 +22,7 @@ const fragmentLimit = 2016
 const fragmentFlags = 0x30000000
 
 type fesl struct {
-	opts      game.Options
+	opts      title.Env
 	keys      *loginKeys
 	theater   *theater
 	messenger *messenger
