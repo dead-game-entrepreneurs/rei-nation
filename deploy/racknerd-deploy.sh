@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# GitHub Actions deployment entrypoint (.github/workflows/deploy.yml), installed as the forced
+# command /usr/local/sbin/rei-nation-deploy. Reads `git archive` of <revision> on stdin.
 set -euo pipefail
 
 root=/home/logan/rei-nation
@@ -11,9 +13,16 @@ fi
 
 exec 9>"$root/deploy.lock"
 flock 9
+# A failed deployment that may have migrated the database names its pre-deploy dump here;
+# nothing deploys until an operator restores it and removes the marker (README, Upgrading).
+if [[ -e $root/recovery-required ]]; then
+  echo "Recovery pending; not deploying: $(cat "$root/recovery-required")" >&2
+  exit 1
+fi
 archive=$(mktemp "$root/.archive.XXXXXX")
 stage=$(mktemp -d "$root/.release.XXXXXX")
-trap 'rm -f "$archive"; rm -rf "$stage"' EXIT
+partial=
+trap 'rm -f "$archive"; rm -rf "$stage" ${partial:+"$partial"}' EXIT
 cat > "$archive"
 if tar -tf "$archive" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
   echo 'Unsafe archive path' >&2
@@ -29,8 +38,27 @@ if [[ ! -d $release ]]; then
   stage=$(mktemp -d "$root/.release.XXXXXX")
 fi
 
+compose() {
+  (cd "$root" && REI_NATION_IMAGE=rei-nation:production docker compose --env-file .env "$@")
+}
+
 candidate="rei-nation:$revision"
 docker build -t "$candidate" "$release"
+# Migrations run at startup and an older image cannot undo them, so dump the database with the
+# deployed compose.yaml first. Only a first deployment (no release and no volume) has nothing to dump.
+predeploy=
+if [[ -L $root/current ]] || docker volume inspect rei-nation_postgres >/dev/null 2>&1; then
+  compose up -d --no-build --wait --wait-timeout 90 postgres
+  install -d -m 0700 "$root/backups"
+  predeploy="$root/backups/pre-deploy-$(date -u +%Y%m%dT%H%M%SZ)-${revision:0:12}"
+  partial="$predeploy.partial"
+  install -d -m 0700 "$partial"
+  (umask 077 && compose exec -T postgres pg_dump -U eanation -d eanation -Fc < /dev/null > "$partial/eanation.dump")
+  compose exec -T postgres pg_restore --list < "$partial/eanation.dump" > /dev/null
+  mv -- "$partial" "$predeploy"
+  partial=
+  echo "Pre-deploy backup: $predeploy/eanation.dump"
+fi
 if current=$(docker inspect --format '{{.Image}}' rei-nation-rei-nation-1 2>/dev/null); then
   docker tag "$current" rei-nation:rollback
 fi
@@ -39,14 +67,22 @@ compose_backup=$(mktemp "$root/.compose.XXXXXX")
 cp "$root/compose.yaml" "$compose_backup"
 install -m 0644 "$release/compose.yaml" "$root/compose.yaml"
 
-cd "$root"
-if ! REI_NATION_IMAGE=rei-nation:production docker compose --env-file .env up -d --no-build --wait --wait-timeout 90; then
+if ! compose up -d --no-build --wait --wait-timeout 90; then
+  echo "Deployment of $revision failed; restoring the previous release" >&2
   install -m 0644 "$compose_backup" "$root/compose.yaml"
   if docker image inspect rei-nation:rollback >/dev/null 2>&1; then
     docker tag rei-nation:rollback rei-nation:production
-    REI_NATION_IMAGE=rei-nation:production docker compose --env-file .env up -d --no-build --wait --wait-timeout 90
+    if ! compose up -d --no-build --wait --wait-timeout 90; then
+      echo "Rollback did not become healthy; if a migration ran, restore ${predeploy:-the pre-deploy dump}/eanation.dump" >&2
+      if [[ -n $predeploy ]]; then
+        printf '%s/eanation.dump (deploying %s)\n' "$predeploy" "$revision" > "$root/recovery-required"
+      fi
+    fi
   fi
   exit 1
 fi
 ln -sfn "$release" "$root/current"
 rm -f "$compose_backup"
+# Keep the ten newest pre-deploy dumps after a success; a failed deployment keeps them all.
+{ ls -d "$root"/backups/pre-deploy-*Z-* 2>/dev/null || true; } | sort | head -n -10 | xargs -r rm -rf --
+echo "Deployed $revision"
