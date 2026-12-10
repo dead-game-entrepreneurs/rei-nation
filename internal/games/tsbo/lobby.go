@@ -91,11 +91,8 @@ func (l *lobby) handleLobby(p *player, tag string, f map[string]string) lobbyEve
 		}
 		p.client.Send(aries.Reply("auxi", map[string]string{"TEXT": p.auxi}))
 		if p.room != nil {
-			info := userInfo(p)
 			for member := range p.room.members {
-				if member != p {
-					member.client.Send(info)
-				}
+				member.client.Send(userInfo(p, member))
 			}
 		}
 	case "chal":
@@ -112,7 +109,7 @@ func (l *lobby) handleLobby(p *player, tag string, f map[string]string) lobbyEve
 			p.client.Send(aries.Reply("onlnimst", nil))
 			break
 		}
-		p.client.Send(userInfo(target))
+		p.client.Send(userInfo(target, p))
 		roomName := ""
 		if target.room != nil {
 			roomName = target.room.name
@@ -135,14 +132,25 @@ func (l *lobby) findRoom(name string) *room {
 }
 
 func (l *lobby) move(p *player, name string) {
+	old := p.room
 	l.leave(p)
+	// The client ignores +pop for its current room, so the room just left is
+	// counted for p only after +who has moved it elsewhere.
+	defer func() {
+		if old != nil {
+			p.client.Send(popInfo(old))
+		}
+	}()
 	r := l.findRoom(name)
 	if r == nil {
+		// Backing out sends an empty move; +who with RI=0 clears the current room.
 		p.client.Send(aries.Reply("move", map[string]string{"NAME": ""}))
+		p.client.Send(whoInfo(p, nil))
 		return
 	}
 	if len(r.members) >= r.limit {
 		p.client.Send(aries.Reply("movefull", nil))
+		p.client.Send(whoInfo(p, nil))
 		return
 	}
 	p.room = r
@@ -151,20 +159,14 @@ func (l *lobby) move(p *player, name string) {
 	p.client.Send(aries.Reply("move", map[string]string{
 		"IDENT": id, "NAME": r.name, "COUNT": strconv.Itoa(len(r.members)), "FLAGS": "C",
 	}))
-	p.client.Send(aries.Reply("+who", map[string]string{
-		"I": strconv.FormatInt(p.personaID, 10), "N": p.persona, "M": p.account.Name, "F": "",
-		"A": p.client.Addr().String(), "S": "", "X": p.auxi, "R": r.name, "RI": id, "RF": "C", "RT": "1",
-	}))
-	// The client offers every +usr row as an invite target, so a Sim learns
-	// itself only from +who (PCSX2, 2026-12-10; breakin-in sent both).
-	info := userInfo(p)
+	p.client.Send(whoInfo(p, r))
 	for member := range r.members {
+		member.client.Send(userInfo(p, member))
 		if member != p {
-			member.client.Send(info)
-			p.client.Send(userInfo(member))
+			p.client.Send(userInfo(member, p))
 		}
 	}
-	l.broadcastPopulation(r)
+	l.broadcastPopulation(r, nil)
 }
 
 // leave drops p's challenges and room membership and tells the room.
@@ -181,20 +183,27 @@ func (l *lobby) leave(p *player) {
 	}
 	p.room = nil
 	delete(r.members, p)
-	gone := aries.Reply("+usr", map[string]string{"I": strconv.FormatInt(p.personaID, 10), "T": "1"})
+	gone := aries.Reply("+usr", map[string]string{"I": strconv.FormatInt(p.personaID, 10), "T": strconv.Itoa(len(r.members))})
 	left := aries.Reply("+msg", map[string]string{"F": "C", "T": "\"has left the room\"", "N": p.persona})
 	for member := range r.members {
 		member.client.Send(gone)
 		member.client.Send(left)
 	}
-	l.broadcastPopulation(r)
+	l.broadcastPopulation(r, p)
 }
 
-func (l *lobby) broadcastPopulation(r *room) {
-	pop := aries.Reply("+pop", map[string]string{"Z": strconv.Itoa(r.id) + "/" + strconv.Itoa(len(r.members))})
+// broadcastPopulation sends r's count to every signed-in player except skip.
+func (l *lobby) broadcastPopulation(r *room, skip *player) {
+	pop := popInfo(r)
 	for _, p := range l.online {
-		p.client.Send(pop)
+		if p != skip {
+			p.client.Send(pop)
+		}
 	}
+}
+
+func popInfo(r *room) aries.Frame {
+	return aries.Reply("+pop", map[string]string{"Z": strconv.Itoa(r.id) + "/" + strconv.Itoa(len(r.members))})
 }
 
 func roomInfo(r *room) aries.Frame {
@@ -204,10 +213,34 @@ func roomInfo(r *room) aries.Frame {
 	})
 }
 
-func userInfo(p *player) aries.Frame {
+// whoInfo tells p its own row and current room; the client reads RT as that
+// room's count only when RI changes. A nil room clears it.
+func whoInfo(p *player, r *room) aries.Frame {
+	id, name, flags, count := "0", "", "", "0"
+	if r != nil {
+		id, name, flags, count = strconv.Itoa(r.id), r.name, "C", strconv.Itoa(len(r.members))
+	}
+	return aries.Reply("+who", map[string]string{
+		"I": strconv.FormatInt(p.personaID, 10), "N": p.persona, "M": p.account.Name, "F": "",
+		"A": p.client.Addr().String(), "S": "", "X": p.auxi, "R": name, "RI": id, "RF": flags, "RT": count,
+	})
+}
+
+// userInfo is p's room row as viewer sees it. F letters are bit flags: U
+// (0x200000) marks the viewer's own row, which the client will not invite
+// (0x265100); H is breakin-in's. T is the room's count, which updates the
+// viewer's current room.
+func userInfo(p, viewer *player) aries.Frame {
+	flags, count := "H", "0"
+	if p == viewer {
+		flags = "HU"
+	}
+	if p.room != nil {
+		count = strconv.Itoa(len(p.room.members))
+	}
 	return aries.Reply("+usr", map[string]string{
-		"I": strconv.FormatInt(p.personaID, 10), "N": p.persona, "M": p.account.Name, "F": "H",
-		"A": p.client.Addr().String(), "P": "0", "S": "", "X": p.auxi, "G": "0", "T": "2",
+		"I": strconv.FormatInt(p.personaID, 10), "N": p.persona, "M": p.account.Name, "F": flags,
+		"A": p.client.Addr().String(), "P": "0", "S": "", "X": p.auxi, "G": "0", "T": count,
 	})
 }
 
@@ -289,7 +322,11 @@ func (l *lobby) startSession(host, guest *player, kind string) lobbyEvent {
 	event := lobbyEvent{started: true, host: host.client.ID(), guest: guest.client.ID(), route: "protomangle"}
 	s := &peerSession{personas: [2]string{strings.ToLower(host.persona), strings.ToLower(guest.persona)}, started: now}
 	var via netip.AddrPort
-	if release, refused := l.relay.admit(hostIP, guestIP); release != nil {
+	// Behind one router, consoles that both reported a LAN address meet over
+	// the LAN. PCSX2 in Sockets mode reports 192.0.2.100 instead, so those
+	// pairs, which share UDP 3658's address, can only meet at the relay.
+	sameRouter := hostIP == guestIP && !(host.reported.IsValid() && guest.reported.IsValid())
+	if release, refused := l.relay.admit(hostIP, guestIP, sameRouter); release != nil {
 		s.release = append(s.release, release)
 		via, event.route = l.relay.endpoint, "relay"
 	} else {
@@ -317,7 +354,7 @@ func (l *lobby) startSession(host, guest *player, kind string) lobbyEvent {
 		self, other := pair[0], pair[1]
 		address := other.client.Addr().String()
 		switch {
-		case via.IsValid() && l.relay.forced():
+		case via.IsValid() && (l.relay.forced() || sameRouter):
 			// Forced relay aims the direct attempt at an unrouted address (RFC 5737),
 			// not this server, whose UDP 3658 may carry NASCAR's race relay.
 			address = forcedDirectTarget

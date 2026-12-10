@@ -11,7 +11,7 @@ separate LAN devices; see [status](#status).
 | --- | --- |
 | Startup | The client checks DNAS separately, resolves `ps2sims04.ea.com` and sends `@dir` to TCP 11100. Rei Nation names the same port in the reply, so directory and lobby share one listener. |
 | Login | `skey`, `auth`, `acct` for a new account, `cper`/`dper`, then `pers`. Accounts and personas are the shared Rei Nation ones. |
-| Lobbies | After `auth` the server lists five permanent neighbourhood rooms (`+rom`). `move NAME=<room>` joins one: `move`, `+who` for the local Sim, `+usr` rows for the other Sims in the room, and `+pop` to every signed-in player. |
+| Lobbies | After `auth` the server lists five permanent neighbourhood rooms (`+rom`). `move NAME=<room>` joins one: `move`, `+who` for the local Sim, a `+usr` row for every Sim in the room, and `+pop` to every signed-in player. An empty `move` backs out. |
 | Chat | `mesg` without `PRIV` goes to the room as `+msg N= T=`. With `PRIV`, it goes to that persona; `ATTR=N<x>` arrives as `F=EP<x>`. |
 | Invite | Each side sends `chal PERS=<other>`; the inviter adds `HOST=1 KIND=0`. When both name each other, `+ses` goes to both. `PERS=*` withdraws. |
 | Visit | The game links the two consoles with DirtySock CommSRP on UDP 3658; see [peer path](#peer-path). |
@@ -42,11 +42,26 @@ unquoted, so `PERSONAS` and `+usr` carry them as typed. Breakin-In leaves
 the same. It keeps a private `addr` value so two Sims behind one public address
 can be handed each other's LAN address.
 
-The client offers every `+usr` row in a room as an invite target, including
-its own. Breakin-In listed the joining Sim to itself, so it could invite
-itself. Rei Nation sends the local Sim only `+who`. After `+ses`, both clients
-send `chal PERS=*` and close the lobby socket before the visit starts (seen on
-PCSX2).
+Lobby flags such as `+usr F` are letters, one bit each (`@`=1, `A`=2 …
+`Z`=`0x4000000`, `0`–`3` the top bits; table at `0x3f3b78`). `U` (`0x200000`)
+marks the local Sim: the `+usr` decoder keeps that row's flags as the
+player's own, and the user-list copy at `0x265100` turns the bit into a field
+the invite menu checks. The client drops a private `+msg` carrying `U`. Rei
+Nation sends the local Sim its own row with `F=HU`. Breakin-In sent `F=H`, so a
+Sim could invite itself. A private `mesg ATTR=N3` arrives as `F=EP3`, where
+`P` marks it private and `3` (`0x40000000`) takes the invite branch at
+`0x263768`.
+
+Room counts come from three places (decoder at `0x3850a0`). `+who RI`/`RT` set
+the current room and its count, and only when `RI` changes. `+usr T` updates
+the current room's count. `+pop Z=<id>/<count>` updates every other room and
+is ignored for the current one. Rei Nation sends real counts in `RT` and `T`
+(Breakin-In hardcoded 1 and 2). When a Sim backs out with an empty `move`, it
+gets `+who RI=0` and then `+pop` for the room it left, in that order, so its
+room browser shows the new count.
+
+After `+ses`, both clients send `chal PERS=*` and close the lobby socket before
+the visit starts (seen on PCSX2).
 
 ## Peer path
 
@@ -83,8 +98,8 @@ shared demangler under the host persona:
 | `always` | `192.0.2.1` (TEST-NET-1), so the direct attempt fails | the relay whenever the two addresses differ |
 | `off` | the other console | the other console's probed endpoint (hole punching) |
 
-The relay uses the demangler's `AdmitVia` option, which tells both consoles to
-connect to the relay instead of to each other once both have probed. It then
+The relay uses the demangler's `AdmitVia` option, which tells each console to
+connect to the relay instead of to the other once that console has probed. It then
 forwards by source address on UDP 10901 (game) and UDP 6000 (voice, since
 `peip` returns the relay address). One public address belongs to one relay pair
 at a time. The lobby keeps each persona's latest handoff after its lobby socket
@@ -93,6 +108,28 @@ holds first, so the demangler takes fresh probes. A pair admitted or carrying
 traffic in the last minute keeps its addresses against other consoles; after
 that it yields. Holds end 5 minutes after `+ses` without traffic, 10 minutes
 after the last datagram, or after 6 hours.
+
+### Consoles behind one router
+
+When both lobby connections come from one public address, consoles that each
+reported a private LAN address in `addr` get each other's LAN address in
+`+ses`. The demangler fallback also hands out LAN endpoints, and the relay is
+not used. PCSX2 in Sockets mode gives every emulated PS2 `192.0.2.100` and
+binds UDP 3658 on its host's own address. Two such emulators behind one router
+report the same `addr` and the same ProtoMangle `myIP:myPort`, so neither the
+lobby nor the demangler can tell them apart. Their game sockets still map to
+different public ports. For a same-address pair without two LAN addresses (in
+`auto` when the address is public, or under `always`), Rei Nation:
+
+- sends the direct attempt to TEST-NET-1;
+- admits the pair with `AdmitVia`, whose `success` needs only the asking
+  console's probe, so it does not matter that both share a slot;
+- has the relay take the first two endpoints it hears from that address as the
+  two sides and forward between them.
+
+Both `addr` frames in the PCSX2 test were 28 bytes, which fits
+`ADDR=192.0.2.100` with a five-digit port. The value has not been captured yet,
+and the same-router relay is covered only by synthetic tests.
 
 Under `always`, `+ses` sends the direct attempt to the unrouted TEST-NET-1
 address rather than this server. The server's UDP 3658 can carry NASCAR's race

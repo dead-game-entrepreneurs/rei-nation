@@ -80,7 +80,7 @@ type player struct {
 	personaID int64
 	room      *room
 	auxi      string
-	reported  netip.Addr
+	reported  netip.Addr // a private LAN address from addr, if the console sent one
 	pending   challenge
 }
 

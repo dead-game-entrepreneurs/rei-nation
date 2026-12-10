@@ -76,11 +76,12 @@ func TestDemanglerAdmitViaAnswersWithTheRelay(t *testing.T) {
 	}
 	release, ok := d.AdmitVia("host", host, guest, time.Now().Add(time.Minute), relay)
 	require.True(t, ok)
+	require.True(t, strings.HasPrefix(lookup(host), "status=probe\n"), "answered before the host probed")
+	// A relayed peer only needs its own mapping open, so it need not wait for the other.
 	probe(host, 41234)
-	require.True(t, strings.HasPrefix(lookup(host), "status=probe\n"), "answered before the guest probed")
-	probe(guest, 42345)
 	want := "status=success\npeerIP=192.0.2.10\npeerPort=10901\n"
 	require.Equal(t, want, lookup(host), "host was not sent to the relay")
+	probe(guest, 42345)
 	require.Equal(t, want, lookup(guest), "guest was not sent to the relay")
 	// A direct admission of the same pair replaces the relayed one.
 	d.Admit("host", host, guest, time.Now().Add(time.Minute))
@@ -88,6 +89,32 @@ func TestDemanglerAdmitViaAnswersWithTheRelay(t *testing.T) {
 	probe(host, 41234)
 	probe(guest, 42345)
 	require.Equal(t, "status=success\npeerIP=198.51.100.2\npeerPort=42345\n", lookup(host), "direct pair kept the relay")
+}
+
+func TestDemanglerRelaysPeersThatShareAnEndpoint(t *testing.T) {
+	// Two PCSX2 Sockets-mode consoles behind one router: same public IP, same
+	// reported LAN endpoint (192.0.2.100:3658), different NAT ports.
+	router := netip.MustParseAddr("198.51.100.7")
+	relay := netip.MustParseAddrPort("192.0.2.10:10901")
+	d := demangler.New(demangler.Options{PublicIP: netip.MustParseAddr("192.0.2.10")})
+	lookup := func() string {
+		r := httptest.NewRequest("GET", "/getPeerAddress?myIP=192.0.2.100&myPort=3658&version=1.0", nil)
+		r.RemoteAddr = netip.AddrPortFrom(router, 4242).String()
+		r.AddCookie(&http.Cookie{Name: "sessionID", Value: "host"})
+		w := httptest.NewRecorder()
+		d.ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	_, ok := d.AdmitVia("host", router, router, time.Now().Add(time.Minute), relay)
+	require.True(t, ok)
+	first := lookup()
+	_, tag, found := strings.Cut(first, "tag-0=")
+	require.True(t, found, "no probe: %q", first)
+	tag, _, _ = strings.Cut(tag, "\n")
+	d.Probe(netip.AddrPortFrom(router, 41000), []byte("sourceIP=192.0.2.100\r\nsourcePort=3658\r\ntag="+tag+"\r\n"))
+	want := "status=success\npeerIP=192.0.2.10\npeerPort=10901\n"
+	require.Equal(t, want, lookup(), "first console")
+	require.Equal(t, want, lookup(), "second console, indistinguishable from the first")
 }
 
 func TestServeSplitsProbesFromOtherTraffic(t *testing.T) {

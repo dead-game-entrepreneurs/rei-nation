@@ -54,9 +54,11 @@ func wanAddress(addr netip.Addr) bool {
 }
 
 // admit reserves the relay for a pair's fallback and returns its release, or
-// nil with refused set when the relay wanted the pair but had no room.
-func (r *relay) admit(host, guest netip.Addr) (release func(), refused bool) {
-	if r == nil || r.mode == "off" || host == guest {
+// nil with refused set when the relay wanted the pair but had no room. Peers
+// on one address are relayed only when sameRouter says the lobby cannot hand
+// them each other's LAN address; the relay then tells them apart by port.
+func (r *relay) admit(host, guest netip.Addr, sameRouter bool) (release func(), refused bool) {
+	if r == nil || r.mode == "off" || host == guest && !sameRouter {
 		return nil, false
 	}
 	if r.mode != "always" && (!wanAddress(host) || !wanAddress(guest)) {
@@ -115,13 +117,20 @@ func (r *relay) forward(voice bool, from netip.AddrPort, data []byte) {
 	if p == nil || now.After(p.expires) {
 		return
 	}
-	side := 0
-	if from.Addr() == p.address[1] {
-		side = 1
-	}
 	endpoints, out := &p.game, r.game
 	if voice {
 		endpoints, out = &p.voice, r.voice
+	}
+	side := 0
+	switch {
+	case p.address[0] == p.address[1]:
+		// Behind one router the consoles differ only by NAT port: the first two
+		// endpoints heard take the two sides.
+		if side = endpointSide(endpoints, from); side < 0 {
+			return
+		}
+	case from.Addr() == p.address[1]:
+		side = 1
 	}
 	if current := endpoints[side]; current.IsValid() && current != from {
 		return
@@ -135,6 +144,21 @@ func (r *relay) forward(voice bool, from netip.AddrPort, data []byte) {
 	if to := endpoints[1-side]; to.IsValid() && out.SetWriteDeadline(now.Add(100*time.Millisecond)) == nil {
 		out.WriteToUDPAddrPort(data, to)
 	}
+}
+
+// endpointSide is the side from already holds, else the first free one, else -1.
+func endpointSide(endpoints *[2]netip.AddrPort, from netip.AddrPort) int {
+	for i, e := range endpoints {
+		if e == from {
+			return i
+		}
+	}
+	for i, e := range endpoints {
+		if !e.IsValid() {
+			return i
+		}
+	}
+	return -1
 }
 
 func (r *relay) runners() []service.Runner {

@@ -101,8 +101,13 @@ func dialFrom(t *testing.T, addr, source string) testClient {
 
 func (c testClient) send(tag string, f map[string]string) {
 	c.t.Helper()
+	c.sendFrame(aries.Reply(tag, f))
+}
+
+func (c testClient) sendFrame(f aries.Frame) {
+	c.t.Helper()
 	c.c.SetWriteDeadline(time.Now().Add(3 * time.Second))
-	require.NoError(c.t, aries.Reply(tag, f).Write(c.c))
+	require.NoError(c.t, f.Write(c.c))
 }
 
 // expect skips other frames until tag arrives with every listed field.
@@ -128,6 +133,23 @@ func (c testClient) expect(tag string, fields map[string]string) map[string]stri
 		}
 		if matches {
 			return got
+		}
+	}
+}
+
+// roomRows collects +usr rows by persona until the room's +pop.
+func (c testClient) roomRows() map[string]map[string]string {
+	c.t.Helper()
+	rows := make(map[string]map[string]string)
+	c.c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	for {
+		f, err := aries.Read(c.c)
+		require.NoError(c.t, err, "waiting for +pop")
+		switch f.Tag {
+		case "+usr":
+			rows[f.Fields()["N"]] = f.Fields()
+		case "+pop":
+			return rows
 		}
 	}
 }
@@ -209,21 +231,17 @@ func TestLobbyFlowHandsOffSession(t *testing.T) {
 
 	host.send("move", map[string]string{"NAME": "Pleasantview"})
 	host.expect("move", map[string]string{"NAME": "Pleasantview", "COUNT": "1", "FLAGS": "C"})
-	host.expect("+who", map[string]string{"N": "Bella Goth", "R": "Pleasantview"})
-	// The local Sim gets no +usr row, which the client would offer as an invite target.
-	host.c.SetReadDeadline(time.Now().Add(3 * time.Second))
-	for {
-		f, err := aries.Read(host.c)
-		require.NoError(t, err)
-		require.False(t, f.Tag == "+usr" && f.Fields()["N"] == "Bella Goth", "host was listed to itself")
-		if f.Tag == "+pop" {
-			break
-		}
-	}
+	host.expect("+who", map[string]string{"N": "Bella Goth", "R": "Pleasantview", "RI": "3", "RT": "1"})
+	// The local Sim's own row carries U, which the client will not offer as an invite target.
+	host.expect("+usr", map[string]string{"N": "Bella Goth", "F": "HU", "T": "1"})
 	guest.send("move", map[string]string{"NAME": "Pleasantview"})
 	guest.expect("move", map[string]string{"NAME": "Pleasantview", "COUNT": "2"})
-	guest.expect("+usr", map[string]string{"N": "Bella Goth"})
-	host.expect("+usr", map[string]string{"N": "Mortimer", "A": "127.0.0.3"})
+	guest.expect("+who", map[string]string{"N": "Mortimer", "RT": "2"})
+	rows := guest.roomRows()
+	require.Equal(t, "HU", rows["Mortimer"]["F"], "own row")
+	require.Equal(t, "H", rows["Bella Goth"]["F"], "other row")
+	require.Equal(t, "2", rows["Bella Goth"]["T"])
+	host.expect("+usr", map[string]string{"N": "Mortimer", "A": "127.0.0.3", "F": "H", "T": "2"})
 	host.expect("+pop", map[string]string{"Z": "3/2"})
 
 	guest.send("mesg", map[string]string{"TEXT": "hi"})
@@ -249,6 +267,11 @@ func TestLobbyFlowHandsOffSession(t *testing.T) {
 	guest.send("move", map[string]string{"NAME": "Strangetown"})
 	host.expect("+usr", map[string]string{"T": "1"})
 	host.expect("+msg", map[string]string{"N": "Mortimer", "F": "C"})
+	// Backing out is an empty move; +who RI=0 lets +pop update the room just left.
+	host.sendFrame(aries.Frame{Tag: "move"})
+	host.expect("move", map[string]string{"NAME": ""})
+	host.expect("+who", map[string]string{"N": "Bella Goth", "RI": "0", "RT": "0"})
+	host.expect("+pop", map[string]string{"Z": "3/0"})
 }
 
 func TestForcedRelayRoutesTheFallback(t *testing.T) {
@@ -317,18 +340,18 @@ func TestRelayForwardsGameAndVoiceByAddress(t *testing.T) {
 	gameSocket, voiceSocket := open("127.0.0.1"), open("127.0.0.1")
 	r := newRelay("always", addr(gameSocket), gameSocket, voiceSocket)
 	host, guest := open("127.0.0.2"), open("127.0.0.3")
-	release, refused := r.admit(addr(host).Addr(), addr(guest).Addr())
+	release, refused := r.admit(addr(host).Addr(), addr(guest).Addr(), false)
 	require.NotNil(t, release)
 	require.False(t, refused)
 	// A fresh reservation holds its addresses through the direct attempt.
-	_, refused = r.admit(addr(host).Addr(), netip.MustParseAddr("127.0.0.4"))
+	_, refused = r.admit(addr(host).Addr(), netip.MustParseAddr("127.0.0.4"), false)
 	require.True(t, refused, "a new reservation lost its address")
 	// After an idle minute it yields, even to a pair with the same addresses.
 	r.pairs[addr(host).Addr()].active = time.Now().Add(-2 * time.Minute)
-	other, _ := r.admit(addr(host).Addr(), netip.MustParseAddr("127.0.0.4"))
+	other, _ := r.admit(addr(host).Addr(), netip.MustParseAddr("127.0.0.4"), false)
 	require.NotNil(t, other, "an idle reservation kept its address")
 	other()
-	release, _ = r.admit(addr(host).Addr(), addr(guest).Addr())
+	release, _ = r.admit(addr(host).Addr(), addr(guest).Addr(), false)
 	require.NotNil(t, release)
 	receive := func(to, from *net.UDPConn, want string) {
 		t.Helper()
@@ -348,12 +371,77 @@ func TestRelayForwardsGameAndVoiceByAddress(t *testing.T) {
 	r.forward(true, addr(guest), []byte("voice open"))
 	r.forward(true, addr(host), []byte("voice"))
 	receive(guest, voiceSocket, "voice")
-	_, refused = r.admit(addr(host).Addr(), netip.MustParseAddr("127.0.0.4"))
+	_, refused = r.admit(addr(host).Addr(), netip.MustParseAddr("127.0.0.4"), false)
 	require.True(t, refused, "an active pair gave up its address")
 	release()
 	require.Empty(t, r.pairs, "pair remained after release")
-	_, refused = newRelay("off", addr(gameSocket), gameSocket, voiceSocket).admit(addr(host).Addr(), addr(guest).Addr())
+	_, refused = newRelay("off", addr(gameSocket), gameSocket, voiceSocket).admit(addr(host).Addr(), addr(guest).Addr(), false)
 	require.False(t, refused)
-	auto, _ := newRelay("auto", addr(gameSocket), gameSocket, voiceSocket).admit(addr(host).Addr(), addr(guest).Addr())
+	auto, _ := newRelay("auto", addr(gameSocket), gameSocket, voiceSocket).admit(addr(host).Addr(), addr(guest).Addr(), false)
 	require.Nil(t, auto, "auto relayed loopback peers")
+}
+
+func TestRelayTellsSameRouterPeersApartByPort(t *testing.T) {
+	open := func(ip string) *net.UDPConn {
+		s, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.MustParseAddrPort(ip+":0")))
+		require.NoError(t, err)
+		t.Cleanup(func() { s.Close() })
+		return s
+	}
+	addr := func(s *net.UDPConn) netip.AddrPort { return s.LocalAddr().(*net.UDPAddr).AddrPort() }
+	gameSocket, voiceSocket := open("127.0.0.1"), open("127.0.0.1")
+	r := newRelay("always", addr(gameSocket), gameSocket, voiceSocket)
+	a, b, stranger := open("127.0.0.2"), open("127.0.0.2"), open("127.0.0.2")
+	router := addr(a).Addr()
+	release, _ := r.admit(router, router, false)
+	require.Nil(t, release, "relayed a same-router pair the lobby can hand LAN addresses")
+	release, _ = r.admit(router, router, true)
+	require.NotNil(t, release)
+	receive := func(to *net.UDPConn, want string) {
+		t.Helper()
+		to.SetReadDeadline(time.Now().Add(time.Second))
+		buf := make([]byte, 32)
+		n, _, err := to.ReadFromUDPAddrPort(buf)
+		require.NoError(t, err, "expected %q", want)
+		require.Equal(t, want, string(buf[:n]))
+	}
+	r.forward(false, addr(a), []byte("a hello"))
+	r.forward(false, addr(b), []byte("b hello"))
+	receive(a, "b hello")
+	r.forward(false, addr(a), []byte("a data"))
+	receive(b, "a data")
+	// A third endpoint from the same router cannot join or redirect the pair.
+	r.forward(false, addr(stranger), []byte("intruder"))
+	r.forward(false, addr(b), []byte("b data"))
+	receive(a, "b data")
+	release()
+}
+
+func TestSameRouterPairsMeetOverLANOrRelay(t *testing.T) {
+	handoff := func(t *testing.T, reported [2]string) (map[string]string, *demangler.Service) {
+		addr, d := startLobby(t, "always")
+		host, guest := dialFrom(t, addr, "127.0.0.2"), dialFrom(t, addr, "127.0.0.2")
+		for i, c := range []testClient{host, guest} {
+			name := []string{"Brandi", "Dustin"}[i]
+			c.send("addr", map[string]string{"ADDR": reported[i], "PORT": "3658"})
+			signIn(t, c, strings.ToLower(name)+"-acct", name)
+			c.send("move", map[string]string{"NAME": "Belladonna Cove"})
+			c.expect("move", map[string]string{"NAME": "Belladonna Cove"})
+		}
+		guest.send("chal", map[string]string{"PERS": "Brandi"})
+		host.send("chal", map[string]string{"HOST": "1", "KIND": "0", "PERS": "Dustin"})
+		return host.expect("+ses", map[string]string{"SELF": "Brandi"}), d
+	}
+	t.Run("consoles on the LAN", func(t *testing.T) {
+		got, d := handoff(t, [2]string{"192.168.1.20", "192.168.1.21"})
+		require.Equal(t, "192.168.1.21", got["ADDR"], "host was not given the guest's LAN address")
+		probe(t, d, "127.0.0.2", "Brandi")
+		require.NotContains(t, lookup(d, "127.0.0.2", "Brandi"), "peerPort=10901", "LAN pair sent to the relay")
+	})
+	t.Run("PCSX2 Sockets mode", func(t *testing.T) {
+		got, d := handoff(t, [2]string{"192.0.2.100", "192.0.2.100"})
+		require.Equal(t, "192.0.2.1", got["ADDR"], "direct attempt was not sent nowhere")
+		probe(t, d, "127.0.0.2", "Brandi")
+		require.Equal(t, "status=success\npeerIP=127.0.0.1\npeerPort=10901\n", lookup(d, "127.0.0.2", "Brandi"))
+	})
 }

@@ -37,9 +37,11 @@ clients hardcode port 3658 and several titles can be enabled together.
 - Session IDs are scoped by address: a lookup must come from one of the
   admitted IPs, and a new pair replaces an older one with the same ID only when
   they share an address. Titles therefore pick IDs without coordinating.
-- `AdmitVia` keeps the probe exchange unchanged, so both consoles still open
-  their NAT mappings from the game port, then answers each with the relay
-  endpoint. The relay is the title's; the demangler only names it. A pair
+- `AdmitVia` keeps the probe exchange, so each console still opens its NAT
+  mapping from the game port, then answers that console with the relay
+  endpoint once it has probed, without waiting for the other. Two PCSX2
+  Sockets-mode consoles behind one router report the same LAN endpoint and
+  share a slot, so waiting for the second slot would stall them. The relay is the title's; the demangler only names it. A pair
   admitted with a different `via` (or none) counts as a different pair.
 - Admitting the exact same pair again, such as two personas sharing two
   GoldenEye rooms, shares one session until every admission releases it.
