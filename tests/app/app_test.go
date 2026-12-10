@@ -66,7 +66,7 @@ func TestFromEnv(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, netip.MustParseAddr("192.0.2.5"), conf.PublicIP, "public IP defaults to the bind address")
 	require.Equal(t, uint16(8086), conf.HealthPort)
-	require.Equal(t, "nascar04,tsfp", conf.Games)
+	require.Equal(t, "nascar04,gera,tsfp,tsbo", conf.Games)
 	require.Equal(t, []string{"Ace", "Bond"}, conf.RelayForce)
 	require.Nil(t, conf.SendRecoveryMail, "recovery mail stays off without SMTP settings")
 

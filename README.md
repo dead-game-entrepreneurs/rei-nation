@@ -45,8 +45,8 @@ new server.
 [Adding a game](docs/architecture.md#adding-a-title) covers bringing another
 title, from any platform, onto the server.
 
-NASCAR 04 and TSFP are enabled by default; set `REI_NATION_GAMES` to a
-comma-separated list of keys (for example `nascar04,gera,tsfp,tsbo`) to choose.
+Every game is enabled by default; set `REI_NATION_GAMES` to a
+comma-separated list of keys (for example `nascar04,tsfp`) to run fewer.
 
 ## Running a server
 
