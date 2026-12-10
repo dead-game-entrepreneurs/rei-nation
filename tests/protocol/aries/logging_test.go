@@ -3,6 +3,7 @@ package aries_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"strings"
@@ -85,4 +86,27 @@ func TestTransportLogsConnectionsAndFrameHeaders(t *testing.T) {
 	cancel()
 	require.NoError(t, <-done)
 	require.NotContains(t, quiet.String(), "frame received")
+}
+
+// A connection whose transport upgrade fails, such as an aborted SSL
+// handshake, is still logged as opened and closed.
+func TestTransportLogsFailedUpgrades(t *testing.T) {
+	var out lockedLog
+	log := slog.New(slog.NewJSONHandler(&out, nil))
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	upgrade := func(net.Conn) (net.Conn, error) { return nil, errors.New("handshake aborted") }
+	go func() {
+		done <- aries.ServeTransport(ctx, ln, echoHandler{}, aries.Transport{Upgrade: upgrade, Log: log, Listener: "fesl"})
+	}()
+	conn, err := net.Dial("tcp4", ln.Addr().String())
+	require.NoError(t, err)
+	defer conn.Close()
+	require.Eventually(t, func() bool { return strings.Contains(out.String(), "connection closed") }, time.Second, 10*time.Millisecond)
+	cancel()
+	require.NoError(t, <-done)
+	require.Contains(t, out.String(), `"msg":"connection opened"`)
+	require.Contains(t, out.String(), `"reason":"transport upgrade failed"`)
 }

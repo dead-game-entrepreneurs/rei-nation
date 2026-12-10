@@ -134,7 +134,12 @@ func (f *fesl) Handle(ctx context.Context, c *aries.Client, in aries.Frame) {
 	if ready {
 		// The transaction name only; field values can hold passwords and keys.
 		if log := c.Log(); log.Enabled(ctx, slog.LevelDebug) {
-			log.Debug("fesl request", "service", in.Tag, "txn", fields(in)["TXN"])
+			// respond refuses names over 40 bytes; log only their size.
+			if txn := fields(in)["TXN"]; len(txn) <= 40 {
+				log.Debug("fesl request", "service", in.Tag, "txn", txn)
+			} else {
+				log.Debug("fesl request", "service", in.Tag, "txn_size", len(txn))
+			}
 		}
 		for _, out := range f.respond(ctx, s, in) {
 			c.Send(out)

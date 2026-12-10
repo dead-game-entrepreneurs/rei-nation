@@ -241,8 +241,12 @@ func (s *server) session(c *aries.Client) *account {
 
 func (s *server) Handle(ctx context.Context, c *aries.Client, f aries.Frame) {
 	m := fesl.Decode(f)
-	// The transaction name only; field values can hold passwords and keys.
-	c.Log().Debug("fesl request", "service", m.Service, "txn", m.TXN)
+	// The transaction name only, bounded: field values can hold passwords and keys.
+	if len(m.TXN) <= 40 {
+		c.Log().Debug("fesl request", "service", m.Service, "txn", m.TXN)
+	} else {
+		c.Log().Debug("fesl request", "service", m.Service, "txn_size", len(m.TXN))
+	}
 	switch m.Service {
 	case "fsys":
 		s.handleFsys(c, m)

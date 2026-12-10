@@ -30,6 +30,7 @@ type Client struct {
 	// log carries conn, ip and port; frames is whether it logs them (debug).
 	log    *slog.Logger
 	frames bool
+	opened time.Time
 }
 
 var nextClientID atomic.Uint64
@@ -188,18 +189,19 @@ func ServeTransport(ctx context.Context, ln net.Listener, handler Handler, trans
 			go func() {
 				defer clients.Done()
 				defer func() { <-slots }()
+				c := newClient(ctx, conn, transport)
 				if transport.Upgrade != nil {
 					stop := context.AfterFunc(ctx, func() { conn.Close() })
 					upgraded, err := transport.Upgrade(conn)
 					stop()
 					if err != nil {
 						conn.Close()
+						c.logClosed("transport upgrade failed")
 						return
 					}
-					serveClient(ctx, upgraded, handler, transport)
-					return
+					c.conn = upgraded
 				}
-				serveClient(ctx, conn, handler, transport)
+				serveClient(ctx, c, handler, transport)
 			}()
 		default:
 			conn.Close()
@@ -207,18 +209,11 @@ func ServeTransport(ctx context.Context, ln net.Listener, handler Handler, trans
 	}
 }
 
-func serveClient(ctx context.Context, conn net.Conn, h Handler, transport Transport) {
-	// Detect peers that vanish without a FIN. Wrapped connections such as
-	// ssl2.Conn do not expose this, so their listeners enable it on the raw socket.
-	if ka, ok := conn.(interface {
-		SetKeepAlive(bool) error
-		SetKeepAlivePeriod(time.Duration) error
-	}); ok {
-		ka.SetKeepAlive(true)
-		ka.SetKeepAlivePeriod(30 * time.Second)
-	}
-	c := &Client{conn: conn, out: make(chan outgoing, 256), done: make(chan struct{}), id: nextClientID.Add(1)}
-	opened := time.Now()
+// newClient starts a client for an accepted socket and logs it, before any
+// transport upgrade, so failed handshakes are logged too.
+func newClient(ctx context.Context, conn net.Conn, transport Transport) *Client {
+	c := &Client{conn: conn, out: make(chan outgoing, 256), done: make(chan struct{}), id: nextClientID.Add(1),
+		opened: time.Now()}
 	if transport.Log != nil {
 		remote, _ := conn.RemoteAddr().(*net.TCPAddr)
 		local, _ := conn.LocalAddr().(*net.TCPAddr)
@@ -232,6 +227,26 @@ func serveClient(ctx context.Context, conn net.Conn, h Handler, transport Transp
 			attrs = append(attrs, "local_port", local.Port)
 		}
 		c.log.Info("connection opened", attrs...)
+	}
+	return c
+}
+
+func (c *Client) logClosed(reason string) {
+	if c.log != nil {
+		c.log.Info("connection closed", "reason", reason, "duration_ms", time.Since(c.opened).Milliseconds())
+	}
+}
+
+func serveClient(ctx context.Context, c *Client, h Handler, transport Transport) {
+	conn := c.conn
+	// Detect peers that vanish without a FIN. Wrapped connections such as
+	// ssl2.Conn do not expose this, so their listeners enable it on the raw socket.
+	if ka, ok := conn.(interface {
+		SetKeepAlive(bool) error
+		SetKeepAlivePeriod(time.Duration) error
+	}); ok {
+		ka.SetKeepAlive(true)
+		ka.SetKeepAlivePeriod(30 * time.Second)
 	}
 	if transport.InitialReadTimeout > 0 {
 		c.initialReadDeadline.Store(time.Now().Add(transport.InitialReadTimeout).UnixNano())
@@ -277,9 +292,7 @@ func serveClient(ctx context.Context, conn net.Conn, h Handler, transport Transp
 		stop()
 		h.Disconnected(c)
 		<-writerDone
-		if c.log != nil {
-			c.log.Info("connection closed", "reason", c.closeReason, "duration_ms", time.Since(opened).Milliseconds())
-		}
+		c.logClosed(c.closeReason)
 	}()
 	for {
 		var deadline time.Time
