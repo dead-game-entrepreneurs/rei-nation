@@ -428,16 +428,16 @@ func (m *messenger) watch(user *buddyClient, other string) {
 // Callers hold m.mu.
 func (m *messenger) broadcast(name string) {
 	m.lobby.opts.Presence.Set(gameKey, name, m.status(name))
-	m.notifyWatchers(name, false)
+	m.notifyWatchers(name)
 	m.followElsewhere(name)
 }
 
-// notifyWatchers pushes name's presence; remote shows another title's status
-// and is set only right after remotePresence rechecked the friendships.
-func (m *messenger) notifyWatchers(name string, remote bool) {
+// notifyWatchers pushes name's local presence; only remotePresence, after its
+// friendship check, shows another title's.
+func (m *messenger) notifyWatchers(name string) {
 	for _, viewer := range m.online {
 		if _, subscribed := viewer.watch[name]; subscribed {
-			m.presence(viewer, name, remote)
+			m.presence(viewer, name, false)
 		}
 	}
 }
@@ -475,13 +475,23 @@ func (m *messenger) remotePresence(ctx context.Context, name string) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	checked := make(map[*buddyClient]bool, len(viewers))
 	for _, viewer := range viewers {
-		if !current[viewer.name] {
+		if current[viewer.name] {
+			checked[viewer] = true
+		} else {
 			delete(viewer.buddies, name)
 		}
 	}
-	if m.status(name) == nil {
-		m.notifyWatchers(name, true)
+	if m.status(name) != nil {
+		return
+	}
+	// Viewers that cached name during the query wait for their own recheck,
+	// which their roster load queued.
+	for _, viewer := range m.online {
+		if _, subscribed := viewer.watch[name]; subscribed {
+			m.presence(viewer, name, checked[viewer])
+		}
 	}
 }
 
