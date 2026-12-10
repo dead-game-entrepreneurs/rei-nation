@@ -83,26 +83,35 @@ To move an existing installation, write the external settings to a separate
 server, dump the bundled database, swap in the new `.env`, load the dump into
 the empty external database and start the same release again. On the RackNerd
 host, run it in the checkout under `deploy.lock`, as below, so an automatic
-deployment cannot restart the bundled server between the dump and the switch:
+deployment cannot restart the bundled server between the dump and the switch.
+It writes `recovery-required` before the switch, so deployments stay blocked
+if anything fails afterwards, and removes it only once the production image is
+healthy on the restored data:
 
 ```sh
 cd ~/rei-nation && bash -euo pipefail <<'MOVE'
 exec 9>deploy.lock && flock 9    # no deployment can start meanwhile
-compose() { docker compose --env-file .env "$@"; }
+compose() { REI_NATION_IMAGE=rei-nation:production docker compose --env-file .env "$@"; }
+test ! -e recovery-required      # a pending recovery comes first
 grep -q '^COMPOSE_PROFILES=' .env || export COMPOSE_PROFILES=postgres
 compose stop rei-nation < /dev/null
 (umask 077 && compose exec -T postgres pg_dump -U eanation -d eanation -Fc < /dev/null > move.dump)
 unset COMPOSE_PROFILES
+echo "move to external database: restore $PWD/move.dump or put .env.bundled back" > recovery-required
 cp .env .env.bundled && mv .env.external .env
 compose run --rm --no-deps -T pg-client 'set -e; pg_restore --no-owner --no-privileges -f /tmp/restore.sql
   exec psql -q -1 -v ON_ERROR_STOP=1 -d "$REI_NATION_DATABASE_URL" -o /dev/null -f /tmp/restore.sql' < move.dump
-compose up -d --wait --wait-timeout 90 rei-nation < /dev/null
+compose up -d --no-build --wait --wait-timeout 90 rei-nation < /dev/null
+rm -f recovery-required          # allow deployments again, only once healthy
 MOVE
 ```
 
-If a step fails, `.env.bundled` and `move.dump` hold the previous settings
-and data. Elsewhere, run the same commands without the lock. The bundled
-volume stays until you remove it. The deploy and backup scripts
+If a step after the switch fails, `recovery-required` keeps deployments
+blocked: either finish the restore into the external database and start the
+production image, or put `.env.bundled` back and start the bundled release,
+then remove the marker. Elsewhere, run the same commands without the lock and
+the marker, and without `REI_NATION_IMAGE` and `--no-build`, so Compose uses
+your own image. The bundled volume stays until you remove it. The deploy and backup scripts
 refuse an `.env` that sets `REI_NATION_DATABASE_URL` while the `postgres`
 profile is on, since the server would use the URL and the scripts would dump
 the idle bundled database.
