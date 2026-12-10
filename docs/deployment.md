@@ -1,0 +1,188 @@
+# Deployment
+
+Rei Nation runs as two Compose services on a Linux host: PostgreSQL and the
+server, which uses host networking so it sees players' real addresses. Every
+setting is an environment variable read from `.env`; [`.env.example`](../.env.example)
+lists them with their defaults, and Compose passes each one explicitly.
+
+## Configuration
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `REI_NATION_PUBLIC_IP` | required | IPv4 address players reach; advertised to every client |
+| `POSTGRES_PASSWORD` | required | Database password; choose a unique one |
+| `REI_NATION_GAMES` | `nascar04,tsfp` | Comma-separated title keys to run (`nascar04`, `gera`, `tsfp`) |
+| `REI_NATION_BIND` | `0.0.0.0` (Compose) | IPv4 address the listeners bind to |
+| `REI_NATION_HEALTH_PORT` | `8086` | Loopback `/healthz` port |
+| `REI_NATION_PG_PORT` | `55434` | Loopback PostgreSQL port |
+| `REI_NATION_RELAY` | `auto` | Peer relay choice: `auto`, `always` or `off` (below) |
+| `REI_NATION_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` ([logging](logging.md)) |
+| `REI_NATION_LOG_MAX_SIZE`, `REI_NATION_LOG_MAX_FILES` | `10m`, `3` | Docker log rotation; give debug logging more room |
+| `REI_NATION_SMTP_*` | unset | Account recovery mail (below) |
+
+PostgreSQL and `/healthz` listen on loopback only. `docker compose down` stops
+both services and keeps the database volume.
+
+### TSFP certificate
+
+The image includes the TSFP FESL certificate and key the retail client
+expects, under `/tsfp-certs`, so Compose needs no certificate volume. A binary
+run outside Docker that selects `tsfp` (the default) must point
+`REI_NATION_TSFP_CERT` and `REI_NATION_TSFP_KEY` at readable files; from a
+source checkout, use `configs/tsfp-certs/fesl-cert.pem` and
+`configs/tsfp-certs/fesl-key.pem`.
+
+### Account recovery mail
+
+To enable **Forgot Account Name** and **Forgot Password**, set
+`REI_NATION_SMTP_ADDR` and `REI_NATION_SMTP_FROM`; the mail server must support
+STARTTLS. Set `REI_NATION_SMTP_USER` and `REI_NATION_SMTP_PASSWORD` if it
+requires authentication. A recovery password expires after 30 minutes or
+becomes the account password on first use; players can then choose another
+with **Edit Account**.
+
+## Relays
+
+`REI_NATION_RELAY` chooses the route before matchmaking hands peers to each
+other:
+
+| Value | Behavior |
+| --- | --- |
+| `auto` | Direct play until the host's public mapping is verified, then the relay for distinct public addresses |
+| `always` | The relay whenever both peers have distinct source IPv4 addresses, including on a LAN |
+| `off` | Direct play |
+
+NASCAR 04 race traffic uses the server's fixed-port relay (UDP 3658, 3659 and
+9999); EA SPORTS Talk uses UDP 6000 directly between peers. The stock clients
+take one endpoint per attempt and have no automatic relay retry, which is why
+`always` exists for Internet play; see each title's notes.
+
+### TSFP relay
+
+TSFP relay members are pinned to the UDP address seen during matchmaking, so
+the relay needs endpoint-independent NAT; if both consoles share an address
+the server offers direct play. If the remote relay restarts or expires an
+active room, Rei Nation tears that match down so players rematch with current
+relay ports.
+
+The TSFP relay must use a public IPv4 distinct from Theater. If that address is
+on the same host, set `REI_NATION_TSFP_RELAY_IP` and leave the remote settings
+empty. For a separate relay host, also set `REI_NATION_TSFP_RELAY_TOKENS`,
+`REI_NATION_TSFP_RELAY_CONTROL_CERT` and `REI_NATION_TSFP_RELAY_CONTROL_KEY`.
+The token registry uses the original `name sha256:<digest> public-ip` format
+and stores no plaintext token.
+
+Build the node and install the systemd unit and environment template from
+`deploy/`. The node keeps its plaintext token in a root-owned file, pins the
+control certificate and dials Theater over TLS; Theater checks the token
+digest, node name, declared public address and TCP source address. Open its UDP
+range publicly and TCP 18073 on Theater only to the registered relay address.
+
+```sh
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tsfp-relay ./cmd/tsfp-relay
+```
+
+### GoldenEye relay
+
+GoldenEye has its own optional relay, `cmd/rei-relay`. Register a node with
+`rei-relay setup`, then set `REI_NATION_GERA_RELAY_DIR=/gera-relay` and point
+`REI_NATION_GERA_RELAY_HOST_DIR` at the directory it wrote; Compose mounts it
+read-only. `REI_NATION_GERA_RELAY_FORCE` lists personas that always join
+through a relay. See [GoldenEye Internet play](games/gera/internet-play.md#relay).
+
+## Backup and restore
+
+The server migrates its database at startup ([migrations](architecture.md#migrations)),
+and an upgraded database cannot go back to an older release. Before upgrading
+by hand, stop the server and take a backup; to roll back, restore it before
+starting the older release.
+
+```sh
+docker compose stop rei-nation
+docker compose exec -T postgres pg_dump -U eanation -Fc eanation > rei-nation-backup.dump
+```
+
+Keep backups out of the checkout with mode 0700/0600, and copy them off-host.
+
+### Production backups
+
+The RackNerd deployment backs up PostgreSQL the same way Tubisoft does:
+
+- **Before every deployment**, [`deploy/racknerd-deploy.sh`](../deploy/racknerd-deploy.sh)
+  (installed as `/usr/local/sbin/rei-nation-deploy`) stops the server, so no
+  write lands after the dump, and dumps the database with the still-deployed
+  `compose.yaml` into
+  `~/rei-nation/backups/pre-deploy-<UTC time>-<revision>/eanation.dump`. It
+  checks the archive is readable, prints its path and keeps the ten newest
+  after a successful deployment; a failed dump restarts the deployed release.
+  If a failed deployment has no healthy rollback, it writes
+  `~/rei-nation/recovery-required` naming the dump and refuses further
+  deployments until an operator removes it.
+- **Daily**, [`deploy/racknerd-backup.sh`](../deploy/racknerd-backup.sh)
+  (installed as `~/rei-nation/bin/backup`, run at 03:37 UTC by
+  `/etc/cron.d/rei-nation-backup`, logging to `~/rei-nation/backup.log`) writes
+  a verified dump to `~/rei-nation/backups/<UTC time>/eanation.dump` and keeps
+  fourteen.
+
+To restore after a failed migration, use the pre-deploy dump the failed
+deployment printed (a daily dump may postdate the migration):
+
+```sh
+dump=backups/pre-deploy-<UTC time>-<revision>/eanation.dump  # from the deploy's output
+cd ~/rei-nation && bash -euo pipefail -s "$dump" <<'RESTORE'
+# A child shell: the lock and any failure end with it.
+dump=$1
+exec 9>deploy.lock && flock 9    # no deployment can start meanwhile
+compose() { docker compose --env-file .env "$@"; }
+compose exec -T postgres pg_restore --list < "$dump" > /dev/null   # check before dropping
+compose stop rei-nation < /dev/null
+# exec reads stdin, which here is this script: give each exec its own input.
+compose exec -T postgres dropdb -U eanation --if-exists eanation < /dev/null
+compose exec -T postgres createdb -U eanation eanation < /dev/null
+compose exec -T postgres pg_restore -U eanation -d eanation --no-owner \
+  --exit-on-error --single-transaction < "$dump"
+REI_NATION_IMAGE=rei-nation:rollback compose up -d --no-build --wait --wait-timeout 90 rei-nation
+rm -f recovery-required          # allow deployments again, only once healthy
+RESTORE
+```
+
+Start the release that matches the dump: `rei-nation:rollback` is the image
+that ran before the failed deployment, and `compose.yaml` was already put back.
+
+## Migrating an original TSFP server
+
+The SQLite importer preserves account IDs, legacy passwords, personas,
+friendships, queued messages, maps and map ratings. Take a consistent copy of
+the original `accounts.sqlite3`, initialize an empty Rei Nation database, stop
+the server while importing, and run:
+
+```sh
+set -e
+docker compose up -d --build --wait
+docker compose stop rei-nation
+import_sql="$(mktemp)"
+trap 'rm -f "$import_sql"' EXIT
+python3 scripts/migrate-tsfp-sqlite.py /path/to/accounts.sqlite3 > "$import_sql"
+docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U eanation -d eanation < "$import_sql"
+docker compose start rei-nation
+```
+
+The importer is transactional and refuses to load into a database that already
+holds accounts. When legacy accounts share one recovery email, the first keeps
+it and later ones are cleared to satisfy Rei Nation's unique email rule. The
+retired Django production database has already been migrated; its one-time
+importer is intentionally not part of the active tooling.
+
+## Automatic deployment
+
+Each push to `main` that passes "Test and audit" is deployed to RackNerd by
+[`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml), without
+manual approval; the `production` environment only limits deployments to
+`main` and holds the credentials, never the public repository. The workflow
+deploys a revision only while it is still the tip of `main` (a newer push
+deploys itself), streams `git archive` of it over SSH to a key that may run
+only `rei-nation-deploy`, and then ships the TSFP relay to its own host the same
+way. The deploy script builds the image, takes the pre-deploy dump above,
+starts the release and rolls back to the previous image if it does not become
+healthy within 90 seconds. A deploy restarts the server, which disconnects
+everyone signed in.

@@ -2,6 +2,20 @@
 
 The `tsfp` adapter targets the US retail PS2 release (`SLUS-21148`).
 
+## Status
+
+| Feature | Status |
+| --- | --- |
+| FESL account login and persona selection | ✅ tested on a stock PS2 |
+| Theater matchmaking and endpoint discovery | 🧪 covered by automated tests |
+| Messenger friends, presence and offline messages | 🧪 covered by automated tests |
+| Map sharing, ratings and persona statistics | 🧪 covered by automated tests |
+| Direct play on a LAN | 🧪 ready for a two-console test |
+| Internet play and the optional UDP relay | 🧪 awaiting WAN and NAT-compatibility tests |
+
+The adapter uses the retail client's SSLv2 transport. The server image ships
+the FESL certificate and key the client expects under `/tsfp-certs`.
+
 ## Startup
 
 1. Set `REI_NATION_GAMES=tsfp` or `REI_NATION_GAMES=nascar04,tsfp` and set
@@ -100,7 +114,7 @@ Use `scripts/migrate-tsfp-sqlite.py` for the original SQLite state or
 `scripts/migrate-tsfp-django.sql` when Django PostgreSQL is authoritative. The
 latter includes accounts, personas, friendships, queued messages, maps,
 ratings, and all-time persona statistics. The commands and cutover order are
-documented in the main README. Keep the original database backup until record
+documented in [deployment](../../deployment.md#migrating-an-original-tsfp-server). Keep the original database backup until record
 counts and the stock-client login agree.
 
 For a future community site, start with public server status and read-only map

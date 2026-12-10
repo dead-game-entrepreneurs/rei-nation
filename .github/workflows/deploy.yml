@@ -2,7 +2,7 @@ name: Deploy
 
 # Deploys each push to main to RackNerd once "Test and audit" has passed on it. The deploy
 # key may only run /usr/local/sbin/rei-nation-deploy, which builds the revision, takes a
-# pg_dump, and rolls back if the new service does not become healthy (README).
+# pg_dump, and rolls back if the new service does not become healthy (docs/deployment.md).
 on:
   workflow_run:
     workflows: [Test and audit]

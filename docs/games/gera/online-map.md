@@ -5,6 +5,16 @@ This adapter targets the US PS2 release of GoldenEye: Rogue Agent
 uses EA FESL from the `feslbuild_1.2` "jabba" library, not the Aries lobby that
 NASCAR 04 uses. The adapter key is `gera`, the clientString the game registers.
 
+## Status
+
+Two PCSX2 machines on one LAN have signed in, registered accounts and
+personas, come online in the messenger, hosted, joined and played a full
+match. Stats, leaderboards and buddy lists are implemented but not yet tried
+in game. Play between different networks has not been tested. The optional
+UDP relay for strict NATs (`cmd/rei-relay`, ported from the TimeSplitters
+server) has only loopback tests, and voice chat is not done. See
+[Internet play](internet-play.md).
+
 ## Evidence levels
 
 | Label | Meaning |

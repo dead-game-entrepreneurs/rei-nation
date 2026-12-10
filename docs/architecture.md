@@ -195,7 +195,8 @@ reset on restart.
    relay options), with a DNS example in `configs/` using documentation
    addresses.
 7. Add its row to the [composition table](services/README.md#composition) and
-   the README status and ports tables.
+   the README supported-games, DNS and ports tables, and its status to the
+   title's notes.
 8. Test it over the wire: in-package tests for handlers that need internals,
    and public-API suites under `tests/games/<key>`. Use synthetic accounts and
    frames.

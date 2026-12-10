@@ -12,6 +12,29 @@ The addresses below refer to the US PS2 executable `SLUS_208.24` (`SLUS-20824`).
 | Race | The stock game passes one endpoint to DirtySock's CommSRP transport. The Go relay can forward UDP 3658, 3659 and 9999. The game opens a separate EA SPORTS Talk channel on UDP 6000. |
 | Report | The clients can reconnect to the lobby solely to send `rank`. Go matches that report to the admitted race across reconnections and stores one receipt and both drivers' totals. The client uses `snap` to query cards and leaderboards. |
 
+## Status
+
+Tested with two PCSX2 clients on a LAN.
+
+| Feature | Status |
+| --- | --- |
+| Account creation, persona selection and login | ✅ tested in game |
+| Regional rooms, player previews and created rooms | ✅ tested in game |
+| Head-to-head challenges and declines | ✅ tested in both directions |
+| Direct and relayed race traffic | ✅ tested on a LAN |
+| Ranked results after a lobby reconnect | ✅ a ranked result updated both drivers' standings |
+| EA Messenger buddy presence and direct messages | ✅ tested between two clients after a race |
+| Inbox replay, account recovery and relay ownership | 🧪 covered by automated tests |
+| Physical consoles, other disc regions and Internet NAT combinations | 🧪 awaiting wider testing |
+| Relay for EA SPORTS Talk | Unimplemented |
+
+The client owns race simulation. The server handles accounts, rooms,
+Messenger, peer setup and ranked statistics. Message history is restored after
+the client loads its buddy and ignore lists, and the game can show restored
+messages as unread again. If the game's fast sign-in restores the lobby but
+Messenger still errors, sign out of EA Online and back in to rerun its
+Messenger startup.
+
 ## Rooms and challenges
 
 The room browser at `0x207700` groups names by the `E`, `W`, `B` and `C` prefixes. The stock game puts user-created rooms in `C`. The room list decoder at `0x31bdf0` reads the viewer's current room name from the `R` field of `+who`. Previewing a room requires that viewer context before `+usr` supplies the occupants.
