@@ -120,24 +120,29 @@ if ! (umask 077 && compose exec -T postgres pg_dump -U eanation -d eanation -Fc 
   exit 1
 fi
 unset COMPOSE_PROFILES
-echo "move to external database: restore $PWD/move.dump or put .env.bundled back" > recovery-required
+echo "move to external database: the server has not started on it; restore $PWD/move.dump or put .env.bundled back" > recovery-required
 cp .env .env.bundled && mv .env.external .env
 compose run --rm --no-deps -T pg-client 'set -e; pg_restore --no-owner --no-privileges -f /tmp/restore.sql
   exec psql -q -1 -v ON_ERROR_STOP=1 -d "$REI_NATION_DATABASE_URL" -o /dev/null -f /tmp/restore.sql' < move.dump
+echo "move to external database: the server may have started on it and accepted writes; keep the external database" > recovery-required
 compose up -d --no-build --wait --wait-timeout 90 rei-nation < /dev/null
 rm -f recovery-required          # allow deployments again, only once healthy
 MOVE
 ```
 
 If a step after the switch fails, `recovery-required` keeps deployments and
-daily backups blocked. Check whether the server came up on the external
-database (`docker compose ps rei-nation`, `/healthz`):
+daily backups blocked, and its text says how far the move got. The move
+rewrites it just before it starts the server on the external database:
 
-- If it started, it may have accepted writes there, so keep the external
-  database: confirm it is healthy and remove the marker.
-- If it never started, the external database holds at most the restored dump.
-  Either finish the restore and start the production image, or put
-  `.env.bundled` back and start the bundled release, then remove the marker. Elsewhere, run the same commands without the lock and
+- "the server may have started on it": the server may have accepted writes
+  there even if it is stopped now, so keep the external database. Start the
+  production image, confirm it is healthy and remove the marker.
+- "the server has not started on it": the external database holds at most
+  the restored dump. Either finish the restore and start the production
+  image, or put `.env.bundled` back and start the bundled release, then
+  remove the marker.
+
+When in doubt, keep the external database. Elsewhere, run the same commands without the lock and
 the marker, and without `REI_NATION_IMAGE` and `--no-build`, so Compose uses
 your own image. The bundled volume stays until you remove it. The deploy and backup scripts
 refuse an `.env` that sets `REI_NATION_DATABASE_URL` while the `postgres`
