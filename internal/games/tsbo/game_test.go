@@ -445,3 +445,25 @@ func TestSameRouterPairsMeetOverLANOrRelay(t *testing.T) {
 		require.Equal(t, "status=success\npeerIP=127.0.0.1\npeerPort=10901\n", lookup(d, "127.0.0.2", "Brandi"))
 	})
 }
+
+func TestRelayAdmissionKeepsIdlePairsWhenRefused(t *testing.T) {
+	addr := netip.MustParseAddr
+	r := newRelay("auto", netip.MustParseAddrPort("192.0.2.10:10901"), nil, nil)
+	// auto relays distinct public addresses.
+	ab, refused := r.admit(addr("198.51.100.1"), addr("198.51.100.2"), false)
+	require.NotNil(t, ab, "auto did not relay public addresses")
+	require.False(t, refused)
+	cd, _ := r.admit(addr("203.0.113.3"), addr("203.0.113.4"), false)
+	require.NotNil(t, cd)
+	r.pairs[addr("198.51.100.1")].active = time.Now().Add(-2 * time.Minute)
+	// A2-C2 meets an idle A pair and a busy C pair: refused, and A1-B survives.
+	_, refused = r.admit(addr("198.51.100.1"), addr("203.0.113.3"), false)
+	require.True(t, refused, "busy C pair was replaced")
+	require.NotNil(t, r.pairs[addr("198.51.100.1")], "refusal dropped the idle A pair")
+	require.NotNil(t, r.pairs[addr("198.51.100.2")], "refusal dropped the idle A pair")
+	// With no busy address, the idle pair yields.
+	ae, _ := r.admit(addr("198.51.100.1"), addr("192.0.2.200"), false)
+	require.NotNil(t, ae, "idle pair did not yield")
+	require.Nil(t, r.pairs[addr("198.51.100.2")], "replaced pair kept its other address")
+	cd()
+}

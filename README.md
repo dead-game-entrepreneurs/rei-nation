@@ -40,7 +40,7 @@ new server.
 | NASCAR Thunder 2004 | PS2 (`SLUS-20824`) | `nascar04` | Aries | Lobby, challenges, races, rankings and Messenger tested with two PCSX2 clients on a LAN ([notes](docs/games/nascar04/online-map.md)) |
 | GoldenEye: Rogue Agent | PS2 (`SLUS-21064`) | `gera` | FESL | Sign-in, Messenger and a full LAN match played on PCSX2; Internet play and voice untested ([notes](docs/games/gera/online-map.md), [Internet play](docs/games/gera/internet-play.md)) |
 | TimeSplitters: Future Perfect | PS2 (`SLUS-21148`) | `tsfp` | FESL | Sign-in tested on a stock PS2; matchmaking, Messenger and map sharing covered by automated tests ([notes](docs/games/tsfp/online-map.md)) |
-| The Sims Bustin' Out | PS2 (`SLUS-20842`) | `tsbo` | Aries | Lobbies, chat, invites and a relayed visit tested with two PCSX2 emulators on a LAN; direct and `auto` routes covered by automated tests ([notes](docs/games/tsbo/online-map.md)) |
+| The Sims Bustin' Out | PS2 (`SLUS-20842`) | `tsbo` | Aries | Lobbies, chat, invites and a relayed visit tested with two PCSX2 emulators on a LAN; direct handoff and `auto` relay admission covered by automated tests; `auto` not yet played ([notes](docs/games/tsbo/online-map.md)) |
 
 [Adding a game](docs/architecture.md#adding-a-title) covers bringing another
 title, from any platform, onto the server.

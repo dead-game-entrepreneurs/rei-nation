@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
@@ -72,18 +73,25 @@ func (r *relay) admit(host, guest netip.Addr, sameRouter bool) (release func(), 
 			r.drop(p)
 		}
 	}
+	// The lobby already released these Sims' own pairs, so a pair active in
+	// the last minute belongs to another console on the same address. Check
+	// both addresses before dropping an idle pair, so a refusal keeps it.
+	var idle []*relayPair
+	freed := 0
 	for _, ip := range []netip.Addr{host, guest} {
-		if p := r.pairs[ip]; p != nil {
-			// The lobby already released these Sims' own pairs, so a pair active
-			// in the last minute belongs to another console on the same address.
+		if p := r.pairs[ip]; p != nil && !slices.Contains(idle, p) {
 			if now.Sub(p.active) < time.Minute {
 				return nil, true
 			}
-			r.drop(p)
+			idle = append(idle, p)
+			freed += len(r.keys(p))
 		}
 	}
-	if len(r.pairs) >= 2*maxPairs {
+	if len(r.pairs)-freed >= 2*maxPairs {
 		return nil, true
+	}
+	for _, p := range idle {
+		r.drop(p)
 	}
 	// The fallback starts within 160 s of +ses; traffic extends the hold.
 	// Admission counts as activity, so the direct attempt keeps its pair.
@@ -95,6 +103,17 @@ func (r *relay) admit(host, guest netip.Addr, sameRouter bool) (release func(), 
 		defer r.mu.Unlock()
 		r.drop(p)
 	}), false
+}
+
+// keys lists the addresses under which p is stored. Callers hold r.mu.
+func (r *relay) keys(p *relayPair) []netip.Addr {
+	var keys []netip.Addr
+	for _, ip := range p.address {
+		if r.pairs[ip] == p && !slices.Contains(keys, ip) {
+			keys = append(keys, ip)
+		}
+	}
+	return keys
 }
 
 // drop removes p. Callers hold r.mu.

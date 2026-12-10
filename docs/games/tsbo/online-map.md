@@ -22,7 +22,9 @@ separate LAN devices; see [status](#status).
 | --- | --- |
 | Directory, accounts, personas, lobbies, chat, invites and `+ses` | ✅ two emulators (PCSX2 Sockets mode, separate LAN devices) |
 | Forced relay: ProtoMangle fallback to the relay on UDP 10901 | ✅ visit played, direct game UDP blocked by firewall |
-| Direct visit and `auto` relay between public addresses | 🧪 synthetic tests |
+| Direct visit | 🧪 synthetic handoff test |
+| `auto` relay between public addresses | 🧪 relay admission test only; no lobby or PCSX2 test |
+| Same-router PCSX2 Sockets pairs through the relay | 🧪 synthetic tests; `addr` value seen on PCSX2 |
 | Relayed voice on UDP 6000 | 🧪 synthetic tests; no headset tested |
 | Physical consoles | Not yet tested |
 | Room creation (`room`) | Unanswered, as in Breakin-In |
@@ -127,9 +129,10 @@ different public ports. For a same-address pair without two LAN addresses (in
 - has the relay take the first two endpoints it hears from that address as the
   two sides and forward between them.
 
-Both `addr` frames in the PCSX2 test were 28 bytes, which fits
-`ADDR=192.0.2.100` with a five-digit port. The value has not been captured yet,
-and the same-router relay is covered only by synthetic tests.
+Seen on PCSX2: both Sockets-mode clients sent `addr ADDR=192.0.2.100` with
+their lobby TCP source port as `PORT`. The same-router relay is covered only by
+synthetic tests, because it needs both emulators to reach the server from one
+public address.
 
 Under `always`, `+ses` sends the direct attempt to the unrouted TEST-NET-1
 address rather than this server. The server's UDP 3658 can carry NASCAR's race
@@ -144,5 +147,7 @@ after the direct attempt, and the visit loaded. A packet count showed each
 console sending from local port 3658 to the relay on UDP 10901, with the relay
 forwarding both ways and no direct traffic. That confirms the host's CommSRP
 listen sends to its given address. Neither client sent `/connectionStatus`.
-Synthetic only: the direct handoff, `auto` between public addresses, and voice
-forwarding.
+Synthetic only: the direct handoff, relay forwarding for voice and same-router
+pairs, and relay admission for public addresses under `auto`. No test yet
+selects the relay in `auto` through the lobby, since loopback peers are not
+public addresses.
