@@ -73,12 +73,27 @@ could then not recreate the schema.
    (with your server's address and port), and set `POSTGRES_PASSWORD` to the
    role's password. `sslmode=disable` is only for a server on loopback, like
    the shared server on `127.0.0.1:55430`. For any other host, use an encrypted
-   path: `sslmode=verify-full` with `sslrootcert` naming the server's CA, or a
-   tunnel. Keep the password out of the URL: the server adds
+   path: `sslmode=verify-full` with `sslrootcert` naming the server's CA (see
+   below), or a tunnel. Keep the password out of the URL: the server adds
    `POSTGRES_PASSWORD` to a URL that names no password, and the dump client
    passes it as `PGPASSWORD`.
 3. `docker compose up -d --wait` starts only the server, which migrates the
    new database at startup.
+
+The server and the `pg-client` dump client both read the same URL, so a CA
+file named by `sslrootcert` must exist at the same path in both containers.
+Mount it read-only in each with a `compose.override.yaml` next to
+`compose.yaml` (Compose, and so the deploy and backup scripts, load it
+automatically), and name the container path in the URL, for example
+`...?sslmode=verify-full&sslrootcert=/run/pg-ca.crt`:
+
+```yaml
+services:
+  rei-nation:
+    volumes: ["/etc/rei-nation/pg-ca.crt:/run/pg-ca.crt:ro"]
+  pg-client:
+    volumes: ["/etc/rei-nation/pg-ca.crt:/run/pg-ca.crt:ro"]
+```
 
 To move an existing installation, write the external settings to a separate
 `.env.external` first (a copy of `.env` with `COMPOSE_PROFILES=`,
@@ -95,6 +110,7 @@ healthy on the restored data:
 cd ~/rei-nation && bash -euo pipefail <<'MOVE'
 exec 9>deploy.lock && flock 9    # no deployment can start meanwhile
 exec 8>backup.lock && flock 8    # nor the daily backup
+unset REI_NATION_DATABASE_URL    # only .env and .env.external choose the database
 compose() { REI_NATION_IMAGE=rei-nation:production docker compose --env-file .env "$@"; }
 test ! -e recovery-required      # a pending recovery comes first
 grep -q '^COMPOSE_PROFILES=' .env || export COMPOSE_PROFILES=postgres
@@ -196,21 +212,27 @@ and an upgraded database cannot go back to an older release. Before upgrading
 by hand, stop the server and take a backup; to roll back, restore it before
 starting the older release.
 
-With the bundled database:
+Each command writes a new file in a private directory (`set -C` refuses to
+overwrite one, so an existing file's permissions never apply). With the
+bundled database:
 
 ```sh
+install -d -m 0700 ~/rei-nation-backups
 docker compose stop rei-nation
-(umask 077 && docker compose exec -T postgres pg_dump -U eanation -Fc eanation > rei-nation-backup.dump)
+(umask 077 && set -C && docker compose exec -T postgres pg_dump -U eanation -Fc eanation \
+  > ~/rei-nation-backups/eanation-$(date -u +%Y%m%dT%H%M%SZ).dump)
 ```
 
 With an external database:
 
 ```sh
+install -d -m 0700 ~/rei-nation-backups
 docker compose stop rei-nation
-(umask 077 && docker compose run --rm --no-deps -T pg-client 'exec pg_dump -d "$REI_NATION_DATABASE_URL" -Fc' > rei-nation-backup.dump)
+(umask 077 && set -C && docker compose run --rm --no-deps -T pg-client 'exec pg_dump -d "$REI_NATION_DATABASE_URL" -Fc' \
+  > ~/rei-nation-backups/eanation-$(date -u +%Y%m%dT%H%M%SZ).dump)
 ```
 
-Keep backups out of the checkout with mode 0700/0600, and copy them off-host.
+Keep backups out of the checkout, and copy them off-host.
 
 ### Production backups
 
