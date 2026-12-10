@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
 )
 
@@ -58,18 +60,14 @@ func sendFragmented(t *testing.T, f *fesl, s *feslSession, pairs []string) map[s
 		frame.Code = [4]byte{0xf0, 0, 0, 7}
 		encoded = encoded[n:]
 		in, ready, err := s.receive(frame)
-		if err != nil {
-			t.Fatalf("reassemble upload: %v", err)
-		}
+		require.NoError(t, err, "reassemble upload")
 		if ready {
 			out := f.respond(context.Background(), s, in)
-			if len(out) != 1 {
-				t.Fatalf("upload produced %d reply frames", len(out))
-			}
+			require.Len(t, out, 1, "upload reply frames")
 			return fields(out[0])
 		}
 	}
-	t.Fatal("upload never completed reassembly")
+	require.FailNow(t, "upload never completed reassembly")
 	return nil
 }
 
@@ -79,9 +77,7 @@ func listMaps(t *testing.T, f *fesl, s *feslSession) map[string]string {
 	in := packet("blob", "TXN", "ListBlobInfo", "MAXRECORDS", "30")
 	in.Code = [4]byte{0xc0, 0, 0, 8}
 	out := f.respond(context.Background(), s, in)
-	if len(out) != 1 {
-		t.Fatalf("catalog page produced %d frames", len(out))
-	}
+	require.Len(t, out, 1, "catalog page frames")
 	return fields(out[0])
 }
 
@@ -90,28 +86,25 @@ func TestRetailMapUploadIsAccepted(t *testing.T) {
 	f := &fesl{content: store, log: slog.New(slog.DiscardHandler)}
 	s := &feslSession{persona: storage.Persona{ID: 42, Name: "Synthetic"}}
 	reply := sendFragmented(t, f, s, retailUpload(42, "-1"))
-	if reply["ERRORCODE"] != "" || reply["BLOBID"] != "310" {
-		t.Fatalf("retail upload was rejected: %v", reply)
-	}
-	if store.meta.IconID != "-1" || store.meta.FormatType != "6" || len(store.meta.Attributes) != 13 ||
-		len(store.content) != maxMapSize {
-		t.Fatalf("stored upload changed: %+v (%d bytes)", store.meta, len(store.content))
-	}
+	require.Empty(t, reply["ERRORCODE"], "retail upload was rejected: %v", reply)
+	require.Equal(t, "310", reply["BLOBID"], "retail upload was rejected: %v", reply)
+	require.Equal(t, "-1", store.meta.IconID, "stored ICONID")
+	require.Equal(t, "6", store.meta.FormatType, "stored FORMATTYPE")
+	require.Len(t, store.meta.Attributes, 13, "stored attributes")
+	require.Len(t, store.content, maxMapSize, "stored content")
 }
 
 func TestPaddedMapIDsAreStoredCanonically(t *testing.T) {
 	store := &uploadStore{}
 	f := &fesl{content: store, log: slog.New(slog.DiscardHandler)}
 	s := &feslSession{persona: storage.Persona{ID: 42, Name: "Synthetic"}}
-	if reply := sendFragmented(t, f, s, retailUpload(42, "-0000000001")); reply["ERRORCODE"] != "" {
-		t.Fatalf("padded ICONID was rejected: %v", reply)
-	}
-	if store.meta.IconID != "-1" {
-		t.Fatalf("stored ICONID %q, want -1", store.meta.IconID)
-	}
-	if page := listMaps(t, f, s); page["ERRORCODE"] != "" || page["BLOBS.[]"] != "1" || page["BLOBS.0.ICONID"] != "-1" {
-		t.Fatalf("catalog does not list the canonical map: %v", page)
-	}
+	reply := sendFragmented(t, f, s, retailUpload(42, "-0000000001"))
+	require.Empty(t, reply["ERRORCODE"], "padded ICONID was rejected: %v", reply)
+	require.Equal(t, "-1", store.meta.IconID, "stored ICONID")
+	page := listMaps(t, f, s)
+	require.Empty(t, page["ERRORCODE"], "catalog does not list the canonical map: %v", page)
+	require.Equal(t, "1", page["BLOBS.[]"], "catalog does not list the canonical map: %v", page)
+	require.Equal(t, "-1", page["BLOBS.0.ICONID"], "catalog does not list the canonical map: %v", page)
 }
 
 func TestRejectedMapUploadLogsCause(t *testing.T) {
@@ -122,22 +115,16 @@ func TestRejectedMapUploadLogsCause(t *testing.T) {
 	padded := strings.Repeat("0", 4000) + "1"
 	for _, icon := range []string{"x", "+1", "4294967295", padded} {
 		logs.Reset()
-		if reply := sendFragmented(t, f, s, retailUpload(42, icon)); reply["ERRORCODE"] != "21" {
-			t.Fatalf("ICONID=%.20q was accepted: %v", icon, reply)
-		}
+		reply := sendFragmented(t, f, s, retailUpload(42, icon))
+		require.Equal(t, "21", reply["ERRORCODE"], "ICONID=%.20q was accepted: %v", icon, reply)
 		for _, want := range []string{"cause=format", "conn=9", "command=AddBlob", "error=21"} {
-			if !strings.Contains(logs.String(), want) {
-				t.Fatalf("ICONID=%.20q rejection log lacks %s: %q", icon, want, logs.String())
-			}
+			require.Contains(t, logs.String(), want, "ICONID=%.20q rejection log lacks %s", icon, want)
 		}
 	}
-	if store.content != nil {
-		t.Fatal("a rejected upload reached storage")
-	}
-	if page := listMaps(t, f, s); page["ERRORCODE"] != "" || page["BLOBS.[]"] != "0" {
-		t.Fatalf("catalog failed after rejected uploads: %v", page)
-	}
-	if reply := sendFragmented(t, f, s, retailUpload(7, "-1")); reply["ERRORCODE"] != "21" {
-		t.Fatalf("upload for another persona was accepted: %v", reply)
-	}
+	require.Nil(t, store.content, "a rejected upload reached storage")
+	page := listMaps(t, f, s)
+	require.Empty(t, page["ERRORCODE"], "catalog failed after rejected uploads: %v", page)
+	require.Equal(t, "0", page["BLOBS.[]"], "catalog failed after rejected uploads: %v", page)
+	reply := sendFragmented(t, f, s, retailUpload(7, "-1"))
+	require.Equal(t, "21", reply["ERRORCODE"], "upload for another persona was accepted: %v", reply)
 }

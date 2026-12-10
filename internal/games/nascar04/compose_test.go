@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
 )
 
@@ -22,9 +24,7 @@ func TestRankAfterReconnect(t *testing.T) {
 		t.Skip("set REI_NATION_TEST_ADDR and REI_NATION_TEST_DATABASE_URL for the isolated stack")
 	}
 	store, err := storage.Open(t.Context(), dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(store.Close)
 	suffix := testPersonaSuffix()
 	relayAddr := os.Getenv("REI_NATION_TEST_RELAY_ADDR")
@@ -75,18 +75,15 @@ func TestRankAfterReconnect(t *testing.T) {
 	session := host.expect("+ses", map[string]string{"SELF": a, "OPPO": b}).Fields()
 	guest.expect("+ses", map[string]string{"WHEN": session["WHEN"]})
 	when, err := strconv.ParseInt(session["WHEN"], 10, 64)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	previousHost := host
 	guest.c.Close()
 	var newHostKey string
 	host, newHostKey = login(a, sources[0], false)
 	guest, guestKey = login(b, sources[1], false)
 	previousHost.c.SetReadDeadline(time.Now().Add(3 * time.Second))
-	if _, err := io.Copy(io.Discard, previousHost.c); err != nil {
-		t.Fatalf("replaced lobby connection stayed open: %v", err)
-	}
+	_, err = io.Copy(io.Discard, previousHost.c)
+	require.NoError(t, err, "replaced lobby connection stayed open")
 	if buddyAddr != "" {
 		// Both existing Messenger sockets still belong to the authenticated drivers.
 		hostBuddy.send("PSET", map[string]string{"SHOW": "CHAT"})
@@ -142,12 +139,11 @@ func TestRankAfterReconnect(t *testing.T) {
 	defer cancel()
 	for i, name := range []string{a, b} {
 		rows, err := store.RaceStats(ctx, gameKey, "", name, 0, 1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(rows) != 1 || rows[0].Starts != 1 || rows[0].Wins != int64(1-i) || rows[0].Losses != int64(i) {
-			t.Fatalf("%s standings after two reports: %+v", name, rows)
-		}
+		require.NoError(t, err)
+		require.Len(t, rows, 1, "%s standings after two reports", name)
+		require.Equal(t, int64(1), rows[0].Starts, "%s standings after two reports: %+v", name, rows)
+		require.Equal(t, int64(1-i), rows[0].Wins, "%s standings after two reports: %+v", name, rows)
+		require.Equal(t, int64(i), rows[0].Losses, "%s standings after two reports: %+v", name, rows)
 	}
 
 	if buddyAddr != "" {
@@ -186,12 +182,10 @@ func TestRankAfterReconnect(t *testing.T) {
 		now := time.Now()
 		stuck.c.SetReadDeadline(now.Add(messengerAuthGrace + 6*time.Second))
 		host.c.SetReadDeadline(now.Add(messengerRecoveryGrace + 6*time.Second))
-		if _, err := io.Copy(io.Discard, stuck.c); err != nil {
-			t.Fatalf("unauthenticated Messenger connection stayed open: %v", err)
-		}
-		if _, err := io.Copy(io.Discard, host.c); err != nil {
-			t.Fatalf("affected lobby connection stayed open: %v", err)
-		}
+		_, err = io.Copy(io.Discard, stuck.c)
+		require.NoError(t, err, "unauthenticated Messenger connection stayed open")
+		_, err = io.Copy(io.Discard, host.c)
+		require.NoError(t, err, "affected lobby connection stayed open")
 		for _, c := range []testClient{guest, unmatched} {
 			c.send("@tic", nil)
 			c.expect("@tic", nil)
@@ -227,9 +221,7 @@ func testPeerServices(t *testing.T, server, hostName string, source [2]string) f
 	var observed [2]string
 	for i, ip := range source {
 		s, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(ip)})
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		t.Cleanup(func() { s.Close() })
 		udp[i] = s
 		observed[i] = strconv.Itoa(s.LocalAddr().(*net.UDPAddr).Port)
@@ -244,32 +236,23 @@ func testPeerServices(t *testing.T, server, hostName string, source [2]string) f
 		client := &http.Client{Timeout: 2 * time.Second, Transport: transport}
 		values := url.Values{"myIP": {source[i]}, "myPort": {"3658"}, "version": {"1.0"}}
 		req, err := http.NewRequest("GET", "http://"+dest(guestPort).String()+"/getPeerAddress?"+values.Encode(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		req.AddCookie(&http.Cookie{Name: "sessionID", Value: hostName})
 		res, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		defer res.Body.Close()
 		data, err := io.ReadAll(res.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		return string(data)
 	}
 	send := func(i int, port uint16, text string) {
-		if _, err := udp[i].WriteToUDPAddrPort([]byte(text), dest(port)); err != nil {
-			t.Fatal(err)
-		}
+		_, err := udp[i].WriteToUDPAddrPort([]byte(text), dest(port))
+		require.NoError(t, err)
 	}
 	for i := range source {
 		probe := getPeer(i)
 		_, tag, ok := strings.Cut(probe, "tag-0=")
-		if !ok {
-			t.Fatalf("no tag in %q", probe)
-		}
+		require.True(t, ok, "no tag in %q", probe)
 		tag, _, _ = strings.Cut(tag, "\n")
 		send(i, guestPort, "sourceIP="+source[i]+"\r\nsourcePort=3658\r\ntag="+tag+"\r\n")
 	}
@@ -277,10 +260,10 @@ func testPeerServices(t *testing.T, server, hostName string, source [2]string) f
 		want := "status=success\npeerIP=" + source[1-i] + "\npeerPort=" + observed[1-i] + "\n"
 		deadline := time.Now().Add(time.Second)
 		for {
-			if got := getPeer(i); got == want {
+			got := getPeer(i)
+			if got == want || time.Now().After(deadline) {
+				require.Equal(t, want, got, "peer mapping")
 				break
-			} else if time.Now().After(deadline) {
-				t.Fatalf("peer mapping: got %q, want %q", got, want)
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
@@ -303,14 +286,10 @@ func testPeerServices(t *testing.T, server, hostName string, source [2]string) f
 				udp[i].SetReadDeadline(time.Now().Add(50 * time.Millisecond))
 				n, sender, err := udp[i].ReadFromUDPAddrPort(data[:])
 				if err == nil && string(data[:n]) == want {
-					if sender != dest(receivePort) {
-						t.Fatalf("relay source=%s expected %s", sender, dest(receivePort))
-					}
+					require.Equal(t, dest(receivePort), sender, "relay source")
 					break
 				}
-				if time.Now().After(deadline) {
-					t.Fatalf("relay did not forward %q", want)
-				}
+				require.False(t, time.Now().After(deadline), "relay did not forward %q", want)
 			}
 		}
 	}

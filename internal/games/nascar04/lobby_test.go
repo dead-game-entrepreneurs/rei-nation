@@ -15,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
@@ -97,9 +100,7 @@ func dialFrom(t *testing.T, addr, source string) testClient {
 		d.LocalAddr = &net.TCPAddr{IP: net.ParseIP(source)}
 	}
 	c, err := d.Dial("tcp4", addr)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() { c.Close() })
 	return testClient{t, c}
 }
@@ -112,9 +113,7 @@ func (c testClient) send(tag string, f map[string]string) {
 func (c testClient) sendFrame(f aries.Frame) {
 	c.t.Helper()
 	c.c.SetWriteDeadline(time.Now().Add(3 * time.Second))
-	if err := f.Write(c.c); err != nil {
-		c.t.Fatal(err)
-	}
+	require.NoError(c.t, f.Write(c.c))
 }
 
 func (c testClient) expect(tag string, fields map[string]string) aries.Frame {
@@ -122,9 +121,7 @@ func (c testClient) expect(tag string, fields map[string]string) aries.Frame {
 	c.c.SetReadDeadline(time.Now().Add(3 * time.Second))
 	for {
 		f, err := aries.Read(c.c)
-		if err != nil {
-			c.t.Fatalf("waiting for %s %v: %v", tag, fields, err)
-		}
+		require.NoError(c.t, err, "waiting for %s %v", tag, fields)
 		name := f.Tag
 		if f.Code != [4]byte{} {
 			name += string(f.Code[:])
@@ -151,26 +148,18 @@ func (c testClient) expectRosterUntil(tag, self string, peers ...string) {
 	c.c.SetReadDeadline(time.Now().Add(3 * time.Second))
 	for {
 		f, err := aries.Read(c.c)
-		if err != nil {
-			c.t.Fatalf("waiting for %s: %v", tag, err)
-		}
+		require.NoError(c.t, err, "waiting for %s", tag)
 		switch f.Tag {
 		case "+who":
-			if f.Fields()["N"] != self {
-				c.t.Fatalf("received another driver's identity before %s", tag)
-			}
+			require.Equal(c.t, self, f.Fields()["N"], "received another driver's identity before %s", tag)
 		case "+usr":
 			name := f.Fields()["N"]
-			if name == self {
-				c.t.Fatalf("received own selectable roster row before %s", tag)
-			}
+			require.NotEqual(c.t, self, name, "received own selectable roster row before %s", tag)
 			seen[name] = true
 		}
 		if f.Tag == tag {
 			for _, name := range peers {
-				if !seen[name] {
-					c.t.Fatalf("missing roster row for %s before %s", name, tag)
-				}
+				require.True(c.t, seen[name], "missing roster row for %s before %s", name, tag)
 			}
 			return
 		}
@@ -185,16 +174,12 @@ func TestLobbyFlow(t *testing.T) {
 	}
 	if addr == "" {
 		ln, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		t.Cleanup(func() {
 			cancel()
-			if err := <-done; err != nil {
-				t.Error(err)
-			}
+			assert.NoError(t, <-done)
 		})
 		store := &testStore{accounts: map[string]storage.Account{}, personas: map[string]testPersona{}}
 		h := Definition().New(title.Env{
@@ -205,9 +190,7 @@ func TestLobbyFlow(t *testing.T) {
 		go func() { done <- aries.Serve(ctx, ln, h) }()
 	}
 	_, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	const pass = testPassword
 	suffix := testPersonaSuffix()
 	alice, bob := "A"+suffix, "B"+suffix
@@ -225,17 +208,14 @@ func TestLobbyFlow(t *testing.T) {
 	host.send("news", map[string]string{"NAME": "0"})
 	bootstrap := host.expect("newsnew0", nil).Fields()
 	if buddyAddr != "" {
-		if bootstrap["BUDDY_URL"] != public || bootstrap["BUDDY_PORT"] != "5000" {
-			t.Fatal("startup News document is missing the Messenger endpoint")
-		}
+		require.Equal(t, public, bootstrap["BUDDY_URL"], "startup News document is missing the Messenger endpoint")
+		require.Equal(t, "5000", bootstrap["BUDDY_PORT"], "startup News document is missing the Messenger endpoint")
 	}
 	host.send("news", map[string]string{"NAME": "1"})
 	news := host.expect("newsnew1", map[string]string{
 		"NEWS": "Welcome back to NASCAR Thunder 2004!", "TIP": "Create or join a room to race with a friend.",
 	}).Fields()
-	if len(news) != 2 {
-		t.Fatalf("Online News includes unexpected fields: %v", news)
-	}
+	require.Len(t, news, 2, "Online News includes unexpected fields")
 	host.send("auth", map[string]string{"NAME": alice, "PASS": pass})
 	host.expect("authimst", nil)
 	var keys, rosterIDs [2]string
@@ -310,14 +290,13 @@ func TestLobbyFlow(t *testing.T) {
 	guest.c.SetReadDeadline(time.Now().Add(3 * time.Second))
 	for {
 		frame, err := aries.Read(guest.c)
-		if err != nil || frame.Tag == "+msg" {
-			t.Fatalf("expected room join without prior room chat, got %s (%v)", frame.Tag, err)
-		}
+		require.NoError(t, err, "expected room join without prior room chat")
+		require.NotEqual(t, "+msg", frame.Tag, "expected room join without prior room chat")
 		if frame.Tag == "move" {
 			fields := frame.Fields()
-			if fields["IDENT"] != info["IDENT"] || fields["COUNT"] != "2" || fields["NAME"] != room {
-				t.Fatalf("unexpected room join %v", fields)
-			}
+			require.Equal(t, info["IDENT"], fields["IDENT"], "unexpected room join %v", fields)
+			require.Equal(t, "2", fields["COUNT"], "unexpected room join %v", fields)
+			require.Equal(t, room, fields["NAME"], "unexpected room join %v", fields)
 			break
 		}
 	}
@@ -338,9 +317,7 @@ func TestLobbyFlow(t *testing.T) {
 	expectHostChallenge := func(text string) {
 		t.Helper()
 		want := "F=3P\tN=" + alice + "\tT=" + text + "\tU="
-		if got := guest.expect("+msg", nil).Body; got != want {
-			t.Fatalf("challenge message = %q, want %q", got, want)
-		}
+		require.Equal(t, want, guest.expect("+msg", nil).Body, "challenge message")
 	}
 	host.send("mesg", map[string]string{"TEXT": "1eu9zm_a0dxw_28", "PRIV": bob, "ATTR": "3"})
 	host.expect("mesg", nil)
@@ -351,14 +328,12 @@ func TestLobbyFlow(t *testing.T) {
 
 	host.send("mesg", map[string]string{"TEXT": "1eu9zm_a0dxw_28", "PRIV": bob, "ATTR": "3"})
 	host.expect("mesg", nil)
-	if frame := guest.expect("+msg", nil); frame.Body != "F=3P\tN="+alice+"\tT=1eu9zm_a0dxw_28\tU=" {
-		t.Fatalf("unexpected race proposal %q", frame.Body)
-	}
+	require.Equal(t, "F=3P\tN="+alice+"\tT=1eu9zm_a0dxw_28\tU=", guest.expect("+msg", nil).Body, "unexpected race proposal")
 	guest.send("mesg", map[string]string{"TEXT": "ACPT", "PRIV": alice, "ATTR": "3"})
 	guest.expect("mesg", nil)
-	if got := host.expect("+msg", nil).Body; !strings.Contains(got, "T=ACPT") || !strings.Contains(got, "\t") {
-		t.Fatalf("unexpected private message %q", got)
-	}
+	accepted := host.expect("+msg", nil).Body
+	require.Contains(t, accepted, "T=ACPT", "unexpected private message")
+	require.Contains(t, accepted, "\t", "unexpected private message")
 	host.send("chal", map[string]string{"PERS": bob, "HOST": "1"})
 	host.expect("chal", nil)
 	guest.send("chal", map[string]string{"PERS": alice})
@@ -366,9 +341,7 @@ func TestLobbyFlow(t *testing.T) {
 	h := host.expect("+ses", map[string]string{"SELF": alice, "OPPO": bob, "HOST": alice}).Fields()
 	guest.expect("+ses", map[string]string{"SELF": bob, "OPPO": alice, "HOST": alice, "SEED": h["SEED"]})
 	if relayAddr != "" {
-		if h["ADDR"] != public {
-			t.Fatalf("relay address=%q, expected %s", h["ADDR"], public)
-		}
+		require.Equal(t, public, h["ADDR"], "relay address")
 		testPeerServices(t, relayAddr, alice, sources)
 	}
 	if buddyAddr != "" {
@@ -384,9 +357,8 @@ func TestLobbyFlow(t *testing.T) {
 	expectHostChallenge("DECL")
 	guest.expect("+rom", map[string]string{"N": room, "T": "1"})
 	guest.send("move", map[string]string{"IDENT": "0"})
-	if f := guest.expect("+rom", map[string]string{"I": info["IDENT"]}).Fields(); len(f) != 1 {
-		t.Fatalf("room removal must carry only its ID, got %v", f)
-	}
+	require.Len(t, guest.expect("+rom", map[string]string{"I": info["IDENT"]}).Fields(), 1,
+		"room removal must carry only its ID")
 	guest.expect("move", nil)
 	guest.send("move", map[string]string{"IDENT": info["IDENT"]})
 	guest.expect("moveurom", nil)
@@ -413,17 +385,15 @@ func testSharedAccountRoster(t *testing.T, host testClient, addr, account, passw
 	second.send("pers", map[string]string{"PERS": alt})
 	second.expect("pers", map[string]string{"PERS": alt})
 	altID := second.expect("+who", map[string]string{"N": alt}).Fields()["I"]
-	if hostID == "" || altID == "" || hostID == altID {
-		t.Fatalf("personas on the same account have conflicting room IDs %q and %q", hostID, altID)
-	}
+	require.NotEmpty(t, hostID, "personas on the same account have conflicting room IDs")
+	require.NotEmpty(t, altID, "personas on the same account have conflicting room IDs")
+	require.NotEqual(t, hostID, altID, "personas on the same account have conflicting room IDs")
 	second.send("move", map[string]string{"NAME": room})
 	second.expect("move", map[string]string{"COUNT": "2"})
 	second.expect("+usr", map[string]string{"N": account, "I": hostID})
 	host.expect("+usr", map[string]string{"N": alt, "I": altID})
 	second.c.Close()
-	if fields := host.expect("+usr", map[string]string{"I": altID}).Fields(); len(fields) != 1 {
-		t.Fatalf("expected persona removal, got %v", fields)
-	}
+	require.Len(t, host.expect("+usr", map[string]string{"I": altID}).Fields(), 1, "expected persona removal")
 }
 
 func checkPublicChat(t *testing.T, sender, recipient testClient, name, text string) {
@@ -432,9 +402,7 @@ func checkPublicChat(t *testing.T, sender, recipient testClient, name, text stri
 	sender.expect("mesg", nil)
 	for _, c := range []testClient{sender, recipient} {
 		want := aries.TabReply("+msg", map[string]string{"F": "Z", "N": name, "T": text, "U": ""})
-		if got := c.expect("+msg", nil); got != want {
-			t.Fatalf("chat payload = %q, want %q", got.Body, want.Body)
-		}
+		require.Equal(t, want, c.expect("+msg", nil), "chat payload")
 	}
 }
 
@@ -465,17 +433,15 @@ func testRankReports(t *testing.T, host, guest testClient, alice, bob, when stri
 	guest.expect("snap", map[string]string{"CC": "24"})
 	fields := guest.expect("+snp", map[string]string{"N": alice, "P": "10"}).Fields()
 	columns := strings.Split(fields["S"], ",")
-	if len(columns) != 24 || columns[2] != "a" || columns[4] != "1" || columns[8] != "f" || columns[9] != "4" ||
-		columns[10] != "1" || columns[12] != "64" || columns[14] != "1" {
-		t.Fatalf("unexpected winner row %v", columns)
-	}
+	require.Len(t, columns, 24, "unexpected winner row")
+	requireColumns(t, columns, map[int]string{2: "a", 4: "1", 8: "f", 9: "4", 10: "1", 12: "64", 14: "1"},
+		"unexpected winner row %v", columns)
 	guest.send("snap", map[string]string{"CHAN": "4"})
 	guest.expect("snap", map[string]string{"RANGE": "1"})
 	fields = guest.expect("+snp", map[string]string{"N": bob, "P": "0"}).Fields()
 	columns = strings.Split(fields["S"], ",")
-	if len(columns) != 24 || columns[10] != "1" || columns[15] != "1" {
-		t.Fatalf("unexpected runner-up row %v", columns)
-	}
+	require.Len(t, columns, 24, "unexpected runner-up row")
+	requireColumns(t, columns, map[int]string{10: "1", 15: "1"}, "unexpected runner-up row %v", columns)
 	guest.send("snap", map[string]string{"CHAN": "4", "INDEX": "0", "FIND": strings.ToLower(alice)})
 	guest.expect("snap", map[string]string{"RANGE": "1"})
 	find := guest.expect("+snp", map[string]string{"N": alice}).Fields()
@@ -505,15 +471,24 @@ func testRankReports(t *testing.T, host, guest testClient, alice, bob, when stri
 	guest.send("snap", map[string]string{"CHAN": "4", "FIND": bob})
 	guest.expect("snap", map[string]string{"RANGE": "1"})
 	columns = strings.Split(guest.expect("+snp", map[string]string{"N": bob}).Fields()["S"], ",")
-	if columns[10] != "1" || columns[15] != "2" || columns[16] != "-2" || columns[17] != "1" {
-		t.Fatalf("unexpected abort row %v", columns)
-	}
+	requireColumns(t, columns, map[int]string{10: "1", 15: "2", 16: "-2", 17: "1"}, "unexpected abort row %v", columns)
 	host.send("snap", map[string]string{"CHAN": "6", "INDEX": "2", "FIND": alice})
 	host.expect("snap", map[string]string{"RANGE": "1"})
 	columns = strings.Split(host.expect("+snp", map[string]string{"N": alice}).Fields()["S"], ",")
-	if columns[14] != "1" || columns[15] != "0" || columns[13] == "0" {
-		t.Fatalf("unexpected top 100 record %v", columns)
+	requireColumns(t, columns, map[int]string{14: "1", 15: "0"}, "unexpected top 100 record %v", columns)
+	require.NotEqual(t, "0", columns[13], "unexpected top 100 record %v", columns)
+}
+
+// requireColumns compares the selected columns of a split snap row.
+func requireColumns(t *testing.T, columns []string, want map[int]string, msgAndArgs ...any) {
+	t.Helper()
+	got := make(map[int]string, len(want))
+	for i := range want {
+		if i < len(columns) {
+			got[i] = columns[i]
+		}
 	}
+	require.Equal(t, want, got, msgAndArgs...)
 }
 
 func testReportsAndDeletion(t *testing.T, host, guest testClient, alice, bob string) {
@@ -555,9 +530,8 @@ func (c testClient) expectNoMessengerMail() {
 	c.c.SetReadDeadline(time.Now().Add(3 * time.Second))
 	for {
 		frame, err := aries.Read(c.c)
-		if err != nil || frame.Tag == "RECV" {
-			c.t.Fatalf("unexpected Messenger frame %q (%v)", frame.Tag, err)
-		}
+		require.NoError(c.t, err, "unexpected Messenger frame %q", frame.Tag)
+		require.NotEqual(c.t, "RECV", frame.Tag, "unexpected Messenger frame")
 		if frame.Tag == "EPGT" {
 			return
 		}
@@ -581,9 +555,7 @@ func testMessenger(t *testing.T, addr string, lobby testClient, alice, bob strin
 	}
 	lobby.send("pers", map[string]string{"PERS": alice})
 	refreshed := lobby.expect("pers", map[string]string{"PERS": alice}).Fields()
-	if !strings.HasPrefix(refreshed["LKEY"], keys[0]) {
-		t.Fatal("repeat persona selection changed the active Messenger key")
-	}
+	require.True(t, strings.HasPrefix(refreshed["LKEY"], keys[0]), "repeat persona selection changed the active Messenger key")
 	host.send("SEND", map[string]string{"USER": bob, "TYPE": "C", "BODY": "\"Hello racer\"", "SECS": "259200"})
 	host.expect("SEND", nil)
 	original := guest.expect("RECV", map[string]string{"USER": alice, "TYPE": "C", "BODY": "\"Hello racer\""}).Fields()
@@ -592,9 +564,9 @@ func testMessenger(t *testing.T, addr string, lobby testClient, alice, bob strin
 	host.expect("USCH", map[string]string{"ID": "search", "SIZE": "1"})
 	host.expect("ROST", map[string]string{"ID": "search", "USER": bob, "GROUP": ""})
 	host.c.SetReadDeadline(time.Now().Add(7 * time.Second))
-	if ping, err := aries.Read(host.c); err != nil || ping.Tag != "PING" {
-		t.Fatalf("expected Messenger keepalive, got %q (%v)", ping.Tag, err)
-	}
+	ping, err := aries.Read(host.c)
+	require.NoError(t, err, "expected Messenger keepalive")
+	require.Equal(t, "PING", ping.Tag, "expected Messenger keepalive")
 	host.send("PING", nil)
 	host.send("RADD", map[string]string{"ID": "2", "USER": bob, "LIST": "B", "PRES": "Y"})
 	host.expect("RADD", map[string]string{"FUSR": bob, "ID": "2"})
@@ -636,9 +608,8 @@ func testMessenger(t *testing.T, addr string, lobby testClient, alice, bob strin
 	}
 	guest.send("DISC", nil)
 	guest.c.SetReadDeadline(time.Now().Add(3 * time.Second))
-	if _, err := io.Copy(io.Discard, guest.c); err != nil {
-		t.Fatal(err)
-	}
+	_, err = io.Copy(io.Discard, guest.c)
+	require.NoError(t, err)
 	guest.c.Close()
 	host.send("RADD", map[string]string{"ID": "23", "USER": bob, "LIST": "B", "PRES": "Y"})
 	host.expect("RADD", map[string]string{"FUSR": bob, "ID": "23"})
@@ -656,11 +627,11 @@ func testMessenger(t *testing.T, addr string, lobby testClient, alice, bob strin
 	guest.syncMessengerRoster()
 	for _, body := range []string{`"Hello racer"`, "race=ready", "during race", "offline", buddyNotice} {
 		got := guest.expect("RECV", nil).Fields()
-		if got["BODY"] != body || got["TYPE"] != "C" || got["USER"] != alice {
-			t.Fatalf("expected %q from %s on fresh Messenger sign-in, got %v", body, alice, got)
-		}
-		if body == original["BODY"] && got["TIME"] != original["TIME"] {
-			t.Fatal("replayed Messenger message changed its original timestamp")
+		require.Equal(t, body, got["BODY"], "expected %q from %s on fresh Messenger sign-in, got %v", body, alice, got)
+		require.Equal(t, "C", got["TYPE"], "expected %q from %s on fresh Messenger sign-in, got %v", body, alice, got)
+		require.Equal(t, alice, got["USER"], "expected %q from %s on fresh Messenger sign-in, got %v", body, alice, got)
+		if body == original["BODY"] {
+			require.Equal(t, original["TIME"], got["TIME"], "replayed Messenger message changed its original timestamp")
 		}
 	}
 	guest.send("AUTH", map[string]string{"LKEY": keys[1]})

@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/service/demangler"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
@@ -19,12 +22,8 @@ import (
 
 func TestVoiceSessionIDMatchesClientFormat(t *testing.T) {
 	// The client formats "%ligera%li" with the smaller user ID first.
-	if got := voiceSessionID(30, 20); got != "20gera30" {
-		t.Fatalf("voiceSessionID(30, 20) = %q", got)
-	}
-	if got := voiceSessionID(20, 30); got != "20gera30" {
-		t.Fatalf("voiceSessionID(20, 30) = %q", got)
-	}
+	require.Equal(t, "20gera30", voiceSessionID(30, 20), "voiceSessionID(30, 20)")
+	require.Equal(t, "20gera30", voiceSessionID(20, 30), "voiceSessionID(20, 30)")
 }
 
 // Each approved player can look up every other member by the client's
@@ -38,9 +37,7 @@ func TestTheaterAdmitsVoicePairs(t *testing.T) {
 	aKey := s.issueKey(identity{accountID: 2, personaID: 20, personaName: "Talker"})
 	bKey := s.issueKey(identity{accountID: 3, personaID: 30, personaName: "Leaver"})
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
@@ -68,41 +65,25 @@ func TestTheaterAdmitsVoicePairs(t *testing.T) {
 	b := dialTheater(t, s, ln.Addr().String(), bKey)
 	joinApproved(t, host, b, gid)
 	for _, session := range []string{"10gera20", "10gera30", "20gera30"} {
-		if !admitted(session) {
-			t.Fatalf("pair %s was not admitted", session)
-		}
+		require.True(t, admitted(session), "pair %s was not admitted", session)
 	}
-	if admitted("10gera99") {
-		t.Fatal("unrelated pair admitted")
-	}
+	require.False(t, admitted("10gera99"), "unrelated pair admitted")
 
 	b.conn.Close()
-	if k := host.read(); k.Service != "KICK" {
-		t.Fatalf("host expected KICK after disconnect, got %s", k.Service)
-	}
-	if admitted("10gera30") || admitted("20gera30") {
-		t.Fatal("departed player's pairs remained")
-	}
-	if !admitted("10gera20") {
-		t.Fatal("remaining pair was released with the departed player")
-	}
+	require.Equal(t, "KICK", host.read().Service, "host reply after disconnect")
+	require.False(t, admitted("10gera30") || admitted("20gera30"), "departed player's pairs remained")
+	require.True(t, admitted("10gera20"), "remaining pair was released with the departed player")
 	s.theater.mu.Lock()
 	for _, g := range s.theater.games {
 		for _, p := range g.players {
-			if len(p.voice) != 1 {
-				t.Errorf("seat %d keeps %d voice pairs after a departure, want 1", p.uid, len(p.voice))
-			}
+			assert.Len(t, p.voice, 1, "seat %d voice pairs after a departure", p.uid)
 		}
 	}
 	s.theater.mu.Unlock()
 
 	host.conn.Close()
-	if m := a.read(); m.Service != "GREM" {
-		t.Fatalf("guest expected GREM after host left, got %s", m.Service)
-	}
-	if admitted("10gera20") {
-		t.Fatal("pair remained after the game closed")
-	}
+	require.Equal(t, "GREM", a.read().Service, "guest reply after host left")
+	require.False(t, admitted("10gera20"), "pair remained after the game closed")
 }
 
 func TestVoicePairsStopAtRetailSize(t *testing.T) {
@@ -118,13 +99,9 @@ func TestVoicePairsStopAtRetailSize(t *testing.T) {
 		want := pid - 1
 		if pid > voiceSeats {
 			want = 0
-			if note.oversized != pid {
-				t.Fatalf("oversized note = %d, want %d", note.oversized, pid)
-			}
+			require.Equal(t, pid, note.oversized, "oversized note")
 		}
-		if len(p.voice) != want {
-			t.Fatalf("player %d has %d voice pairs, want %d", pid, len(p.voice), want)
-		}
+		require.Len(t, p.voice, want, "player %d voice pairs", pid)
 	}
 }
 
@@ -142,9 +119,7 @@ func TestVoiceCountsUnseatedHostAndReplacedSeats(t *testing.T) {
 		if pid > voiceSeats {
 			want = 0
 		}
-		if len(p.voice) != want {
-			t.Fatalf("guest %d has %d voice pairs, want %d", pid, len(p.voice), want)
-		}
+		require.Len(t, p.voice, want, "guest %d voice pairs", pid)
 	}
 
 	// Re-approving the host seat must not leave the old occupant in guests' maps.
@@ -155,7 +130,5 @@ func TestVoiceCountsUnseatedHostAndReplacedSeats(t *testing.T) {
 	for range 3 {
 		s.theater.seat(g, 1, &gamePlayer{uid: 1, ip: "127.0.0.1"})
 	}
-	if len(guest.voice) != 1 {
-		t.Fatalf("guest keeps %d voice pairs after host seat replacements, want 1", len(guest.voice))
-	}
+	require.Len(t, guest.voice, 1, "guest voice pairs after host seat replacements")
 }

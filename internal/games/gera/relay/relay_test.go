@@ -12,6 +12,9 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -22,30 +25,16 @@ func startRelay(t *testing.T) (*Hub, context.Context) {
 	t.Helper()
 	dir := t.TempDir()
 	token, err := Setup(dir, "test", netip.MustParseAddr("127.0.0.1"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	hub, err := LoadHub(dir, quiet())
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	cert, err := os.ReadFile(filepath.Join(dir, CertFile))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	ctx := runHubAndNode(t, hub, ln, &Node{Bind: netip.MustParseAddr("127.0.0.1"), PortLow: 45000, PortHigh: 45999,
 		AllowPrivate: true, Log: quiet()}, ControlConfig{Server: ln.Addr().String(), CertPEM: cert, Token: token, Name: "test"})
-	deadline := time.Now().Add(5 * time.Second)
-	for !hub.Available() {
-		if time.Now().After(deadline) {
-			t.Fatal("relay node did not connect")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	require.Eventually(t, hub.Available, 5*time.Second, 20*time.Millisecond, "relay node did not connect")
 	return hub, ctx
 }
 
@@ -67,9 +56,7 @@ func runHubAndNode(t *testing.T, hub *Hub, ln net.Listener, node *Node, cfg Cont
 func udp(t *testing.T) *net.UDPConn {
 	t.Helper()
 	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() { c.Close() })
 	return c
 }
@@ -80,31 +67,28 @@ func TestRelayForwardsBetweenPlayers(t *testing.T) {
 	hub, ctx := startRelay(t)
 	host, guest := udp(t), udp(t)
 	room := hub.OpenRoom(ctx, map[string]netip.AddrPort{"1": endpoint(host), "2": endpoint(guest)}, nil, "test")
-	if room == nil {
-		t.Fatal("no room")
-	}
+	require.NotNil(t, room, "no room")
 	hostPort, ok1 := hub.Port(room, "1")
 	guestPort, ok2 := hub.Port(room, "2")
-	if !ok1 || !ok2 || hostPort == guestPort {
-		t.Fatalf("ports %v %v", hostPort, guestPort)
-	}
+	require.True(t, ok1, "host port")
+	require.True(t, ok2, "guest port")
+	require.NotEqual(t, hostPort, guestPort)
 	// The guest sends to the port standing for the host; the host hears it
 	// from the port standing for the guest, and answers there.
-	if _, err := guest.WriteToUDPAddrPort([]byte("hello host"), hostPort); err != nil {
-		t.Fatal(err)
-	}
+	_, err := guest.WriteToUDPAddrPort([]byte("hello host"), hostPort)
+	require.NoError(t, err)
 	buf := make([]byte, 64)
 	host.SetReadDeadline(time.Now().Add(3 * time.Second))
 	n, from, err := host.ReadFromUDPAddrPort(buf)
-	if err != nil || string(buf[:n]) != "hello host" || from != guestPort {
-		t.Fatalf("host got %q from %v (%v), want from %v", buf[:n], from, err, guestPort)
-	}
+	require.NoError(t, err)
+	require.Equal(t, "hello host", string(buf[:n]))
+	require.Equal(t, guestPort, from, "host heard the guest from the wrong port")
 	host.WriteToUDPAddrPort([]byte("hello guest"), from)
 	guest.SetReadDeadline(time.Now().Add(3 * time.Second))
 	n, from, err = guest.ReadFromUDPAddrPort(buf)
-	if err != nil || string(buf[:n]) != "hello guest" || from != hostPort {
-		t.Fatalf("guest got %q from %v (%v)", buf[:n], from, err)
-	}
+	require.NoError(t, err)
+	require.Equal(t, "hello guest", string(buf[:n]))
+	require.Equal(t, hostPort, from, "guest heard the host from the wrong port")
 
 	// A stranger's datagram is not forwarded.
 	stranger, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 2)})
@@ -112,16 +96,13 @@ func TestRelayForwardsBetweenPlayers(t *testing.T) {
 		defer stranger.Close()
 		stranger.WriteToUDPAddrPort([]byte("spoof"), hostPort)
 		host.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
-		if n, _, err := host.ReadFromUDPAddrPort(buf); err == nil {
-			t.Fatalf("stranger's datagram forwarded: %q", buf[:n])
-		}
+		n, _, err := host.ReadFromUDPAddrPort(buf)
+		require.Error(t, err, "stranger's datagram forwarded: %q", buf[:n])
 	}
 
 	hub.CloseRoom(room)
 	time.Sleep(100 * time.Millisecond)
-	if !hub.Closed(room) {
-		t.Fatal("room not closed")
-	}
+	require.True(t, hub.Closed(room), "room not closed")
 }
 
 func TestRelayProbe(t *testing.T) {
@@ -150,53 +131,35 @@ func TestRelayProbe(t *testing.T) {
 		}
 	}()
 	got := hub.ProbeAll(ctx, endpoint(console))
-	if !got["test"] {
-		t.Fatalf("probe result %v, want reachable", got)
-	}
+	require.True(t, got["test"], "probe result %v, want reachable", got)
 	silent := udp(t)
-	if got := hub.ProbeAll(ctx, endpoint(silent)); func() bool { v, ok := got["test"]; return !ok || v }() {
-		t.Fatalf("silent console: probe result %v, want an answer of unreachable", got)
-	}
+	got = hub.ProbeAll(ctx, endpoint(silent))
+	reachable, answered := got["test"]
+	require.True(t, answered, "silent console: probe result %v, want an answer of unreachable", got)
+	require.False(t, reachable, "silent console: probe result %v, want an answer of unreachable", got)
 }
 
 func TestRelayRefusesBadToken(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := Setup(dir, "test", netip.MustParseAddr("127.0.0.1")); err != nil {
-		t.Fatal(err)
-	}
+	_, err := Setup(dir, "test", netip.MustParseAddr("127.0.0.1"))
+	require.NoError(t, err)
 	hub, err := LoadHub(dir, quiet())
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	cert, err := os.ReadFile(filepath.Join(dir, CertFile))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	runHubAndNode(t, hub, ln, &Node{Bind: netip.MustParseAddr("127.0.0.1"), PortLow: 46000, PortHigh: 46099, Log: quiet()},
 		ControlConfig{Server: ln.Addr().String(), CertPEM: cert, Token: "wrong", Name: "test"})
 	// Wait until the hub has recorded the refused hello, then check it stayed out.
-	deadline := time.Now().Add(5 * time.Second)
-	for !hub.sawFailedAuth() {
-		if time.Now().After(deadline) {
-			t.Fatal("hub never saw the node's hello")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if hub.Available() {
-		t.Fatal("node with a bad token was accepted")
-	}
+	require.Eventually(t, hub.sawFailedAuth, 5*time.Second, 20*time.Millisecond, "hub never saw the node's hello")
+	require.False(t, hub.Available(), "node with a bad token was accepted")
 }
 
 func TestValidNodeName(t *testing.T) {
 	for name, want := range map[string]bool{"relay1": true, "eu-west.2_a": true, "": false, "..": false,
-		"../x": false, "a b": false, "a\nb": false, "a\u00a0b": false, "a#b": false} {
-		if got := ValidNodeName(name); got != want {
-			t.Errorf("ValidNodeName(%q) = %v, want %v", name, got, want)
-		}
+		"../x": false, "a b": false, "a\nb": false, "a b": false, "a#b": false} {
+		assert.Equal(t, want, ValidNodeName(name), "ValidNodeName(%q)", name)
 	}
 }
 
@@ -214,7 +177,6 @@ func (h *Hub) sawFailedAuth() bool {
 
 func TestRoomIDsDifferAcrossHubs(t *testing.T) {
 	a, b := newHub(nil, nil, quiet()), newHub(nil, nil, quiet())
-	if a.generation == "" || a.generation == b.generation {
-		t.Fatalf("hub generations %q and %q", a.generation, b.generation)
-	}
+	require.NotEmpty(t, a.generation)
+	require.NotEqual(t, a.generation, b.generation, "hub generations")
 }

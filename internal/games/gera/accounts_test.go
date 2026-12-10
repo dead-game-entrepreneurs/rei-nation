@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/fesl"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
@@ -86,16 +88,12 @@ func newTestServer(t *testing.T) *server {
 func dialHandler(t *testing.T, s *server) (*aries.Frame, net.Conn, func()) {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- aries.ServeWithOptions(ctx, ln, s, aries.ServeOptions{IdleTimeout: idleTimeout}) }()
 	conn, err := net.Dial("tcp4", ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	conn = &perCallDeadline{Conn: conn}
 	return nil, conn, func() {
 		conn.Close()
@@ -128,37 +126,28 @@ func TestAccountFlow(t *testing.T) {
 	call := func(service, txn string, fields ...fesl.Field) fesl.Message {
 		t.Helper()
 		seq++
-		if err := fesl.Encode(service, seq, txn, fields...).Write(conn); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, fesl.Encode(service, seq, txn, fields...).Write(conn))
 		f, err := aries.Read(conn)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		m := fesl.Decode(f)
-		if m.Code != seq {
-			t.Fatalf("%s %s: reply code %#x, want %#x", service, txn, m.Code, seq)
-		}
+		require.Equal(t, seq, m.Code, "%s %s: reply code", service, txn)
 		return m
 	}
 	noError := func(m fesl.Message) {
 		t.Helper()
-		if code, ok := m.Get("errorCode"); ok {
-			t.Fatalf("%s returned errorCode %s", m.TXN, code)
-		}
+		code, ok := m.Get("errorCode")
+		require.False(t, ok, "%s returned errorCode %s", m.TXN, code)
 	}
 
 	// Terms screen: must come back with a non-empty, decodable body.
 	tos := call("acct", "GetTos")
 	noError(tos)
-	if v, _ := tos.Get("tos"); !strings.Contains(v, "preservation") {
-		t.Fatalf("GetTos tos = %q", v)
-	}
+	v, _ := tos.Get("tos")
+	require.Contains(t, v, "preservation", "GetTos tos")
 
 	countries := call("acct", "GetCountryList")
-	if v, _ := countries.Get("countryList.0.ISOCode"); v != "US" {
-		t.Fatalf("country ISOCode = %q", v)
-	}
+	v, _ = countries.Get("countryList.0.ISOCode")
+	require.Equal(t, "US", v, "country ISOCode")
 
 	noError(call("acct", "AddAccount",
 		fesl.Field{Key: "name", Value: "tester"}, fesl.Field{Key: "password", Value: "pw-123"},
@@ -167,49 +156,40 @@ func TestAccountFlow(t *testing.T) {
 	// Duplicate registration is rejected.
 	dup := call("acct", "AddAccount",
 		fesl.Field{Key: "name", Value: "tester"}, fesl.Field{Key: "password", Value: "pw-123"})
-	if code, _ := dup.Get("errorCode"); code != strconv.Itoa(errDuplicate) {
-		t.Fatalf("duplicate account errorCode = %q, want %d", code, errDuplicate)
-	}
+	code, _ := dup.Get("errorCode")
+	require.Equal(t, strconv.Itoa(errDuplicate), code, "duplicate account errorCode")
 
 	// Wrong password is rejected, correct one logs in.
 	bad := call("acct", "Login",
 		fesl.Field{Key: "name", Value: "tester"}, fesl.Field{Key: "password", Value: "wrong"})
-	if code, _ := bad.Get("errorCode"); code != strconv.Itoa(errBadPassword) {
-		t.Fatalf("bad password errorCode = %q, want %d", code, errBadPassword)
-	}
+	code, _ = bad.Get("errorCode")
+	require.Equal(t, strconv.Itoa(errBadPassword), code, "bad password errorCode")
 	login := call("acct", "Login",
 		fesl.Field{Key: "name", Value: "tester"}, fesl.Field{Key: "password", Value: "pw-123"})
 	noError(login)
-	if v, _ := login.Get("lkey"); v == "" {
-		t.Fatal("login did not return an lkey")
-	}
+	v, _ = login.Get("lkey")
+	require.NotEmpty(t, v, "login did not return an lkey")
 
 	// Persona creation and selection.
 	noError(call("acct", "AddSubAccount", fesl.Field{Key: "name", Value: "Agent47"}))
 	subs := call("acct", "GetSubAccounts")
-	if v, _ := subs.Get("subAccounts.[]"); v != "1" {
-		t.Fatalf("subAccounts count = %q", v)
-	}
-	if v, _ := subs.Get("subAccounts.0"); v != "Agent47" {
-		t.Fatalf("persona name = %q", v)
-	}
+	v, _ = subs.Get("subAccounts.[]")
+	require.Equal(t, "1", v, "subAccounts count")
+	v, _ = subs.Get("subAccounts.0")
+	require.Equal(t, "Agent47", v, "persona name")
 	persona := call("acct", "LoginSubAccount", fesl.Field{Key: "name", Value: "Agent47"})
 	noError(persona)
 	personaKey, _ := persona.Get("lkey")
-	if personaKey == "" {
-		t.Fatal("persona login did not return an lkey")
-	}
-	if _, ok := s.lookupKey(personaKey); !ok {
-		t.Fatal("persona key not accepted while logged in")
-	}
+	require.NotEmpty(t, personaKey, "persona login did not return an lkey")
+	_, ok := s.lookupKey(personaKey)
+	require.True(t, ok, "persona key not accepted while logged in")
 
 	// Logout revokes every key the connection was issued.
 	noError(call("acct", "Logout"))
 	loginKey, _ := login.Get("lkey")
 	for _, key := range []string{loginKey, personaKey} {
-		if _, ok := s.lookupKey(key); ok {
-			t.Fatal("key still accepted after logout")
-		}
+		_, ok := s.lookupKey(key)
+		require.False(t, ok, "key still accepted after logout")
 	}
 }
 
@@ -218,34 +198,27 @@ func TestSessionKeyExpiresAfterDisconnect(t *testing.T) {
 	c := &aries.Client{}
 	key := s.issueSessionKey(c, identity{accountID: 1, personaID: 2, personaName: "Agent47"})
 	s.revokeKeys(c, time.Minute)
-	if _, ok := s.lookupKey(key); !ok {
-		t.Fatal("key revoked before its reconnect grace ended")
-	}
+	_, ok := s.lookupKey(key)
+	require.True(t, ok, "key revoked before its reconnect grace ended")
 	s.keysMu.Lock()
 	e := s.keys[key]
 	e.expires = time.Now().Add(-time.Second)
 	s.keys[key] = e
 	s.keysMu.Unlock()
-	if _, ok := s.lookupKey(key); ok {
-		t.Fatal("key accepted after its grace ended")
-	}
+	_, ok = s.lookupKey(key)
+	require.False(t, ok, "key accepted after its grace ended")
 }
 
 func TestSubAccountsBeforeLogin(t *testing.T) {
 	s := newTestServer(t)
 	_, conn, cleanup := dialHandler(t, s)
 	defer cleanup()
-	if err := fesl.Encode("acct", 0xc0000001, "GetSubAccounts").Write(conn); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, fesl.Encode("acct", 0xc0000001, "GetSubAccounts").Write(conn))
 	f, err := aries.Read(conn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	m := fesl.Decode(f)
-	if code, _ := m.Get("errorCode"); code != strconv.Itoa(errNoSuchUser) {
-		t.Fatalf("errorCode = %q, want %d before login", code, errNoSuchUser)
-	}
+	code, _ := m.Get("errorCode")
+	require.Equal(t, strconv.Itoa(errNoSuchUser), code, "errorCode before login")
 }
 
 func TestRankService(t *testing.T) {
@@ -256,42 +229,31 @@ func TestRankService(t *testing.T) {
 	call := func(service, txn string, fields ...fesl.Field) fesl.Message {
 		t.Helper()
 		seq++
-		if err := fesl.Encode(service, seq, txn, fields...).Write(conn); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, fesl.Encode(service, seq, txn, fields...).Write(conn))
 		f, err := aries.Read(conn)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		m := fesl.Decode(f)
-		if m.Code != seq || m.TXN != txn {
-			t.Fatalf("%s reply = %q %#x", txn, m.TXN, m.Code)
-		}
+		require.Equal(t, seq, m.Code, "%s reply code", txn)
+		require.Equal(t, txn, m.TXN, "%s reply TXN", txn)
 		return m
 	}
 
 	// Stats reads need a persona.
-	if code, _ := call("rank", "GetRankedStats").Get("errorCode"); code != strconv.Itoa(errNoSuchUser) {
-		t.Fatalf("GetRankedStats before login errorCode = %q", code)
-	}
+	code, _ := call("rank", "GetRankedStats").Get("errorCode")
+	require.Equal(t, strconv.Itoa(errNoSuchUser), code, "GetRankedStats before login errorCode")
 	call("acct", "AddAccount", fesl.Field{Key: "name", Value: "ranker"}, fesl.Field{Key: "password", Value: "pw"})
 	call("acct", "Login", fesl.Field{Key: "name", Value: "ranker"}, fesl.Field{Key: "password", Value: "pw"})
 	call("acct", "AddSubAccount", fesl.Field{Key: "name", Value: "R1"})
 	call("acct", "LoginSubAccount", fesl.Field{Key: "name", Value: "R1"})
 
-	if v, _ := call("rank", "GetRankedStats").Get("stats.[]"); v != "0" {
-		t.Fatalf("GetRankedStats stats.[] = %q, want 0", v)
-	}
-	sid := call("rank", "GetSessionId")
-	if v, _ := sid.Get("sessionId"); v == "" || v == "0" {
-		t.Fatalf("GetSessionId sessionId = %q", v)
-	}
+	v, _ := call("rank", "GetRankedStats").Get("stats.[]")
+	require.Equal(t, "0", v, "GetRankedStats stats.[]")
+	sid, _ := call("rank", "GetSessionId").Get("sessionId")
+	require.NotContains(t, []string{"", "0"}, sid, "GetSessionId sessionId")
 	for _, txn := range []string{"StartReport", "UpdateStats", "EndReport"} {
-		if code, ok := call("rank", txn).Get("errorCode"); ok {
-			t.Fatalf("%s errorCode = %q", txn, code)
-		}
+		code, ok := call("rank", txn).Get("errorCode")
+		require.False(t, ok, "%s errorCode = %q", txn, code)
 	}
-	if _, ok := call("rank", "GetDateRange").Get("errorCode"); !ok {
-		t.Fatal("unknown rank transaction should get an error reply, not silence")
-	}
+	_, ok := call("rank", "GetDateRange").Get("errorCode")
+	require.True(t, ok, "unknown rank transaction should get an error reply, not silence")
 }

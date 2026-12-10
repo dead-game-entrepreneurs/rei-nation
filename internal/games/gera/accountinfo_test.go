@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/fesl"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
@@ -79,20 +82,14 @@ func TestAccountOptions(t *testing.T) {
 	call := func(txn string, fields ...fesl.Field) fesl.Message {
 		t.Helper()
 		seq++
-		if err := fesl.Encode("acct", seq, txn, fields...).Write(conn); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, fesl.Encode("acct", seq, txn, fields...).Write(conn))
 		f, err := aries.Read(conn)
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		return fesl.Decode(f)
 	}
 	errorCode := func(m fesl.Message) string { v, _ := m.Get("errorCode"); return v }
 
-	if code := errorCode(call("GetAccount")); code != strconv.Itoa(errNotAuthenticated) {
-		t.Fatalf("GetAccount before login errorCode = %q", code)
-	}
+	require.Equal(t, strconv.Itoa(errNotAuthenticated), errorCode(call("GetAccount")), "GetAccount before login errorCode")
 	call("AddAccount", field("name", "bond"), field("password", "pw-1"), field("email", "bond@example.com"),
 		field("countryCode", "US"), field("DOBDay", "13"), field("DOBMonth", "4"), field("DOBYear", "1970"),
 		field("eaMailFlag", "1"), field("thirdPartyMailFlag", "0"))
@@ -102,37 +99,27 @@ func TestAccountOptions(t *testing.T) {
 	for k, want := range map[string]string{"name": "bond", "email": "bond@example.com", "countryCode": "US",
 		"countryDesc": "United States", "DOBDay": "13", "DOBMonth": "4", "DOBYear": "1970", "eaMailFlag": "1",
 		"thirdPartyMailFlag": "0"} {
-		if got, _ := info.Get(k); got != want {
-			t.Errorf("GetAccount %s = %q, want %q", k, got, want)
-		}
+		got, _ := info.Get(k)
+		assert.Equal(t, want, got, "GetAccount %s", k)
 	}
 
-	if code := errorCode(call("UpdateAccount", field("email", "007@example.com"), field("eaMailFlag", "0"))); code != "" {
-		t.Fatalf("UpdateAccount errorCode %s", code)
-	}
-	if v, _ := call("GetAccount").Get("email"); v != "007@example.com" {
-		t.Fatalf("email after update = %q", v)
-	}
-	if code := errorCode(call("UpdateAccount", field("password", "wrong"), field("newPassword", "pw-2"))); code != strconv.Itoa(errBadPassword) {
-		t.Fatalf("password change with a wrong password errorCode = %q", code)
-	}
-	if code := errorCode(call("UpdateAccount", field("password", "pw-1"), field("newPassword", "pw-2"))); code != "" {
-		t.Fatalf("password change errorCode %s", code)
-	}
-	if code := errorCode(call("Login", field("name", "bond"), field("password", "pw-2"))); code != "" {
-		t.Fatalf("login with the new password errorCode %s", code)
-	}
+	require.Empty(t, errorCode(call("UpdateAccount", field("email", "007@example.com"), field("eaMailFlag", "0"))),
+		"UpdateAccount errorCode")
+	email, _ := call("GetAccount").Get("email")
+	require.Equal(t, "007@example.com", email, "email after update")
+	require.Equal(t, strconv.Itoa(errBadPassword),
+		errorCode(call("UpdateAccount", field("password", "wrong"), field("newPassword", "pw-2"))),
+		"password change with a wrong password errorCode")
+	require.Empty(t, errorCode(call("UpdateAccount", field("password", "pw-1"), field("newPassword", "pw-2"))),
+		"password change errorCode")
+	require.Empty(t, errorCode(call("Login", field("name", "bond"), field("password", "pw-2"))),
+		"login with the new password errorCode")
 
 	// A rejected update changes nothing, including a valid password change.
-	if code := errorCode(call("UpdateAccount", field("password", "pw-2"), field("newPassword", "pw-3"),
-		field("email", "not an address"))); code != strconv.Itoa(errMissingField) {
-		t.Fatalf("invalid email errorCode = %q", code)
-	}
-	if code := errorCode(call("UpdateAccount", field("password", "pw-2"), field("newPassword", "pw-3"),
-		field("email", conflictMail))); code != strconv.Itoa(errDuplicate) {
-		t.Fatalf("conflicting email errorCode = %q", code)
-	}
-	if code := errorCode(call("Login", field("name", "bond"), field("password", "pw-2"))); code != "" {
-		t.Fatalf("rejected update changed the password: login errorCode %s", code)
-	}
+	require.Equal(t, strconv.Itoa(errMissingField), errorCode(call("UpdateAccount", field("password", "pw-2"),
+		field("newPassword", "pw-3"), field("email", "not an address"))), "invalid email errorCode")
+	require.Equal(t, strconv.Itoa(errDuplicate), errorCode(call("UpdateAccount", field("password", "pw-2"),
+		field("newPassword", "pw-3"), field("email", conflictMail))), "conflicting email errorCode")
+	require.Empty(t, errorCode(call("Login", field("name", "bond"), field("password", "pw-2"))),
+		"rejected update changed the password: login errorCode")
 }

@@ -5,6 +5,8 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 type deadlineHandler struct {
@@ -29,23 +31,17 @@ func TestInitialReadDeadlineClearsAfterAuthentication(t *testing.T) {
 	h := &deadlineHandler{clear: true, handled: make(chan struct{}, 2), disconnected: make(chan struct{})}
 	go serveClient(ctx, server, h, Transport{InitialReadTimeout: 40 * time.Millisecond})
 	frame := Frame{Tag: "AUTH", Terminate: true}
-	if err := frame.Write(client); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, frame.Write(client))
 	<-h.handled
 	time.Sleep(80 * time.Millisecond)
-	if err := client.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if err := frame.Write(client); err != nil {
-		t.Fatalf("authenticated connection retained initial deadline: %v", err)
-	}
+	require.NoError(t, client.SetWriteDeadline(time.Now().Add(time.Second)))
+	require.NoError(t, frame.Write(client), "authenticated connection retained initial deadline")
 	<-h.handled
 	cancel()
 	select {
 	case <-h.disconnected:
 	case <-time.After(time.Second):
-		t.Fatal("connection did not stop")
+		require.FailNow(t, "connection did not stop")
 	}
 }
 
@@ -57,6 +53,6 @@ func TestInitialReadDeadlineClosesIdleClient(t *testing.T) {
 	select {
 	case <-h.disconnected:
 	case <-time.After(time.Second):
-		t.Fatal("idle connection outlived initial deadline")
+		require.FailNow(t, "idle connection outlived initial deadline")
 	}
 }

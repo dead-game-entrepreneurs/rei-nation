@@ -15,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
@@ -24,20 +27,14 @@ func TestFESLFragments(t *testing.T) {
 	in := aries.Frame{Tag: "blob", Code: [4]byte{0xc0, 0, 0, 9}}
 	want := strings.Repeat("=percent% ", 500)
 	out := feslFrames(in, "TXN", "GetBlobContent", "content", want)
-	if len(out) < 2 {
-		t.Fatal("large response was not fragmented")
-	}
+	require.GreaterOrEqual(t, len(out), 2, "large response was not fragmented")
 	var joined strings.Builder
 	for _, part := range out {
-		if binary.BigEndian.Uint32(part.Code[:]) != 0xf0000009 {
-			t.Fatalf("unexpected fragment code: %x", part.Code)
-		}
+		require.Equal(t, uint32(0xf0000009), binary.BigEndian.Uint32(part.Code[:]), "unexpected fragment code: %x", part.Code)
 		joined.WriteString(fields(part)["DATA"])
 	}
 	data, err := base64.StdEncoding.DecodeString(joined.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	s := &feslSession{}
 	encoded := joined.String()
 	total := strconv.Itoa(len(encoded))
@@ -47,12 +44,12 @@ func TestFESLFragments(t *testing.T) {
 		frame.Code = out[0].Code
 		encoded = encoded[n:]
 		decoded, ready, err := s.receive(frame)
-		if err != nil || ready != (encoded == "") {
-			t.Fatalf("reassemble: ready=%v err=%v", ready, err)
-		}
-		if ready && (decoded.Body != strings.TrimSuffix(string(data), "\x00") ||
-			decoded.Code != in.Code || fields(decoded)["CONTENT"] != want) {
-			t.Fatal("fragment reassembly changed the transaction")
+		require.NoError(t, err, "reassemble")
+		require.Equal(t, encoded == "", ready, "reassemble ready")
+		if ready {
+			require.Equal(t, strings.TrimSuffix(string(data), "\x00"), decoded.Body, "fragment reassembly changed the body")
+			require.Equal(t, in.Code, decoded.Code, "fragment reassembly changed the code")
+			require.Equal(t, want, fields(decoded)["CONTENT"], "fragment reassembly changed the content")
 		}
 	}
 }
@@ -70,9 +67,8 @@ func TestRankFragmentBudget(t *testing.T) {
 				detail+"text", strings.Repeat("%", 512))
 		}
 	}
-	if frames := feslFrames(packet("rank"), pairs...); len(frames) > 240 {
-		t.Fatalf("maximum admitted ranking reply needs %d fragments", len(frames))
-	}
+	frames := feslFrames(packet("rank"), pairs...)
+	require.LessOrEqual(t, len(frames), 240, "maximum admitted ranking reply fragments")
 }
 
 func TestRelayProbeTargetChangeClearsStaleReachability(t *testing.T) {
@@ -84,10 +80,9 @@ func TestRelayProbeTargetChangeClearsStaleReachability(t *testing.T) {
 	current := netip.MustParseAddrPort("203.0.113.20:3000")
 	game := &match{external: current, relayProbeAddr: old, relayProbedAt: time.Now(), relayReachable: true}
 	theater.probeRelay(game)
-	if game.relayReachable || game.relayProbeAddr != current || !game.relayProbedAt.IsZero() {
-		t.Fatalf("stale probe survived target change: reachable=%v target=%s probed=%s",
-			game.relayReachable, game.relayProbeAddr, game.relayProbedAt)
-	}
+	require.False(t, game.relayReachable, "stale probe reachability survived target change")
+	require.Equal(t, current, game.relayProbeAddr, "probe target after target change")
+	require.True(t, game.relayProbedAt.IsZero(), "stale probe time survived target change: %s", game.relayProbedAt)
 }
 
 func TestRelayRouteSelection(t *testing.T) {
@@ -111,17 +106,13 @@ func TestRelayRouteSelection(t *testing.T) {
 			if test.same {
 				peer = host
 			}
-			if got := relayRouteFor(test.mode, test.available, test.reachable, host, peer); got != test.want {
-				t.Fatalf("route=%v, want %v", got, test.want)
-			}
+			require.Equal(t, test.want, relayRouteFor(test.mode, test.available, test.reachable, host, peer), "route")
 		})
 	}
 }
 
 func TestMapNameKeyMatchesLegacyCaseFold(t *testing.T) {
-	if got := mapNameKey("  Straße   Arena "); got != "strasse arena" {
-		t.Fatalf("map key %q", got)
-	}
+	require.Equal(t, "strasse arena", mapNameKey("  Straße   Arena "), "map key")
 }
 
 func TestLoginKeysAreBoundedPerPersona(t *testing.T) {
@@ -131,15 +122,11 @@ func TestLoginKeysAreBoundedPerPersona(t *testing.T) {
 	for i := range issued {
 		issued[i] = keys.issue(persona)
 	}
-	if len(keys.keys) != maxPersonaLoginKeys {
-		t.Fatalf("retained %d keys", len(keys.keys))
-	}
-	if _, ok := keys.lookup(issued[0]); ok {
-		t.Fatal("oldest persona key was not retired")
-	}
-	if _, ok := keys.lookup(issued[len(issued)-1]); !ok {
-		t.Fatal("newest persona key was not retained")
-	}
+	require.Len(t, keys.keys, maxPersonaLoginKeys, "retained keys")
+	_, ok := keys.lookup(issued[0])
+	require.False(t, ok, "oldest persona key was not retired")
+	_, ok = keys.lookup(issued[len(issued)-1])
+	require.True(t, ok, "newest persona key was not retained")
 }
 
 func TestTheaterAdmission(t *testing.T) {
@@ -176,11 +163,9 @@ func TestTheaterAdmission(t *testing.T) {
 	guest.expect("EGAMjden", "REASON", "f")
 	for _, cause := range []string{"cause=full", `cause="persona already listed"`} {
 		// Theater writes logs after releasing its lock, so they can trail the reply.
-		for deadline := time.Now().Add(time.Second); !strings.Contains(logs.String(), cause); time.Sleep(5 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatalf("join denial %s was not logged: %q", cause, logs.String())
-			}
-		}
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			assert.Contains(c, logs.String(), cause)
+		}, time.Second, 5*time.Millisecond, "join denial %s was not logged", cause)
 	}
 	guest.send("GDAT", "TID", "4", "LID", "1", "GID", gid)
 	guest.expect("GDAT", "AP", "1", "JP", "1")
@@ -216,45 +201,37 @@ func TestTheaterEchoAndRelayPorts(t *testing.T) {
 	theaterAddr := theater.udp.LocalAddr().(*net.UDPAddr).AddrPort()
 	aAddr, bAddr := a.LocalAddr().(*net.UDPAddr).AddrPort(), b.LocalAddr().(*net.UDPAddr).AddrPort()
 	var echo bytes.Buffer
-	if err := packet("ECHO", "TID", "42", "TYPE", "1").Write(&echo); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, packet("ECHO", "TID", "42", "TYPE", "1").Write(&echo))
 	theater.echo(aAddr, echo.Bytes())
 	reply, source := receiveUDP(t, a)
 	frame, err := aries.Read(bytes.NewReader(reply))
-	if f := fields(frame); err != nil || source != theaterAddr || frame.Tag != "ECHO" ||
-		f["TYPE"] != "1" || f["TID"] != "42" || f["PORT"] != strconv.Itoa(int(aAddr.Port())) {
-		t.Fatalf("unexpected echo fields: %v from %s: %v", f, source, err)
-	}
+	require.NoError(t, err)
+	require.Equal(t, theaterAddr, source, "echo source")
+	require.Equal(t, "ECHO", frame.Tag, "echo tag")
+	f := fields(frame)
+	require.Equal(t, "1", f["TYPE"], "unexpected echo fields: %v", f)
+	require.Equal(t, "42", f["TID"], "unexpected echo fields: %v", f)
+	require.Equal(t, strconv.Itoa(int(aAddr.Port())), f["PORT"], "unexpected echo fields: %v", f)
 	theater.mu.Lock()
 	for _, session := range theater.sessions {
-		if session.endpoint.IsValid() {
-			t.Error("ambiguous ECHO overwrote a Theater endpoint")
-		}
+		assert.False(t, session.endpoint.IsValid(), "ambiguous ECHO overwrote a Theater endpoint")
 	}
 	theater.mu.Unlock()
 	room := &relayRoom{ip: netip.MustParseAddr("127.0.0.22"), members: make(map[int]*relayMember)}
 	t.Cleanup(room.close)
-	if err := room.add(1, aAddr); err != nil {
-		t.Fatal(err)
-	}
-	if err := room.add(2, bAddr); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.WriteToUDPAddrPort([]byte("synthetic peer packet"), room.address(2)); err != nil {
-		t.Fatal(err)
-	}
-	if data, from := receiveUDP(t, b); string(data) != "synthetic peer packet" || from != room.address(1) {
-		t.Fatalf("unexpected datagram %q from %s", data, from)
-	}
+	require.NoError(t, room.add(1, aAddr))
+	require.NoError(t, room.add(2, bAddr))
+	_, err = a.WriteToUDPAddrPort([]byte("synthetic peer packet"), room.address(2))
+	require.NoError(t, err)
+	data, from := receiveUDP(t, b)
+	require.Equal(t, "synthetic peer packet", string(data), "datagram from %s", from)
+	require.Equal(t, room.address(1), from, "datagram source")
 }
 
 func testUDP(t *testing.T, ip string) *net.UDPConn {
 	t.Helper()
 	socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(ip)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() { socket.Close() })
 	return socket
 }
@@ -264,9 +241,7 @@ func receiveUDP(t *testing.T, socket *net.UDPConn) ([]byte, netip.AddrPort) {
 	socket.SetReadDeadline(time.Now().Add(2 * time.Second))
 	var data [512]byte
 	n, from, err := socket.ReadFromUDPAddrPort(data[:])
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return data[:n], from
 }
 
@@ -277,9 +252,7 @@ func TestPostgresPS2Services(t *testing.T) {
 	}
 	ctx := t.Context()
 	db, err := storage.Open(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(db.Close)
 	messengerListener := loopbackListener(t)
 	handler := Definition("", "", "").New(title.Env{Store: db, PublicIP: netip.MustParseAddr("127.0.0.1")}).(*fesl)
@@ -296,9 +269,8 @@ func TestPostgresPS2Services(t *testing.T) {
 		c.expect("acct", "TXN", "AddAccount", "ERRORCODE", "")
 		c.send("acct", "TXN", "Login", "NAME", name, "PASSWORD", "synthetic-only")
 		accountKey := c.expect("acct", "TXN", "Login", "ERRORCODE", "")["LKEY"]
-		if _, authorized := handler.keys.lookup(accountKey); authorized {
-			t.Fatal("account-level key can authenticate a persona")
-		}
+		_, authorized := handler.keys.lookup(accountKey)
+		require.False(t, authorized, "account-level key can authenticate a persona")
 		c.send("acct", "TXN", "AddSubAccount", "NAME", name)
 		c.expect("acct", "TXN", "AddSubAccount", "ERRORCODE", "")
 		c.send("acct", "TXN", "LoginSubAccount", "NAME", name)
@@ -384,9 +356,7 @@ type testWire struct {
 func loopbackListener(t *testing.T) net.Listener {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() { ln.Close() })
 	return ln
 }
@@ -398,18 +368,14 @@ func runListener(t *testing.T, ln net.Listener, h aries.Handler) {
 	go func() { done <- aries.ServeTransport(ctx, ln, h, aries.Transport{}) }()
 	t.Cleanup(func() {
 		cancel()
-		if err := <-done; err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, <-done)
 	})
 }
 
 func dialWire(t *testing.T, ln net.Listener) testWire {
 	t.Helper()
 	conn, err := net.DialTimeout("tcp4", ln.Addr().String(), time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Cleanup(func() { conn.Close() })
 	return testWire{t, conn}
 }
@@ -417,9 +383,7 @@ func dialWire(t *testing.T, ln net.Listener) testWire {
 func (c testWire) send(tag string, pairs ...string) {
 	c.t.Helper()
 	c.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
-	if err := packet(tag, pairs...).Write(c.conn); err != nil {
-		c.t.Fatal(err)
-	}
+	require.NoError(c.t, packet(tag, pairs...).Write(c.conn))
 }
 
 func (c testWire) expect(tag string, pairs ...string) map[string]string {
@@ -427,14 +391,12 @@ func (c testWire) expect(tag string, pairs ...string) map[string]string {
 	c.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	f, err := aries.Read(c.conn)
 	expected := aries.Reply(tag, nil)
-	if err != nil || f.Tag != expected.Tag || !bytes.Equal(f.Code[:], expected.Code[:]) {
-		c.t.Fatalf("want %s, got %s%q: %v", tag, f.Tag, f.Code, err)
-	}
+	require.NoError(c.t, err, "want %s", tag)
+	require.Equal(c.t, expected.Tag, f.Tag, "want %s", tag)
+	require.Equal(c.t, expected.Code, f.Code, "want %s code", tag)
 	got := fields(f)
 	for i := 0; i < len(pairs); i += 2 {
-		if got[strings.ToUpper(pairs[i])] != pairs[i+1] {
-			c.t.Fatalf("%s: unexpected field %s = %q, want %q", tag, pairs[i], got[strings.ToUpper(pairs[i])], pairs[i+1])
-		}
+		require.Equal(c.t, pairs[i+1], got[strings.ToUpper(pairs[i])], "%s: unexpected field %s", tag, pairs[i])
 	}
 	return got
 }
