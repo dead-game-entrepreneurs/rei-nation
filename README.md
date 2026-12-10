@@ -1,339 +1,162 @@
-<p align="center">
-  <img src="docs/assets/rei-nation-logo.png" alt="Rei Nation" width="360">
-</p>
+<p align="center"><img src="docs/assets/rei-nation-logo.png" alt="Rei Nation" width="360"></p>
 
-<h3 align="center">Bringing EA Nation games back online</h3>
+# Rei Nation
 
-<p align="center">
-  A Go replacement for <b>EA Nation's Aries and FESL online services</b>,<br>
-  with PlayStation 2 adapters for <b>NASCAR Thunder 2004</b> and <b>TimeSplitters: Future Perfect</b>.
-</p>
+A revival of EA Nation, Electronic Arts' online service for console games, so
+unmodified games can sign in and play online again.
 
-<p align="center">
-  <img alt="Go" src="https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white">
-  <img alt="Docker Compose" src="https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white">
-  <img alt="PlayStation 2" src="https://img.shields.io/badge/PlayStation%202-online-003791?logo=playstation&logoColor=white">
-  <a href="https://github.com/dead-game-entrepreneurs/rei-nation/actions/workflows/ci.yml"><img alt="Test and audit" src="https://github.com/dead-game-entrepreneurs/rei-nation/actions/workflows/ci.yml/badge.svg"></a>
-</p>
+The supported games so far are PlayStation 2 titles, but nothing in the server
+is tied to one platform: any game that spoke EA's Aries or FESL lobby
+protocols can be added.
 
-<p align="center">
-  <a href="#status">Status</a> ·
-  <a href="#dns-redirects">DNS redirects</a> ·
-  <a href="#running-the-server">Running the server</a> ·
-  <a href="docs/games/nascar04/online-map.md">NASCAR 04 notes</a> ·
-  <a href="docs/games/gera/online-map.md">GoldenEye notes</a> ·
-  <a href="docs/games/tsfp/online-map.md">TSFP notes</a> ·
-  <a href="#credits">Credits</a>
-</p>
+One server runs every supported game. Players create one account and use it in
+all of them, with one friends list and Messenger presence across games. Each
+game gets the online features it shipped with: accounts and personas, EA
+Messenger friends and messages, lobbies or game browsers and matchmaking,
+rankings and statistics, map sharing where the game had it, and peer
+introduction with a relay so players behind home routers can host and join.
 
----
+## How it works
 
-## Status
+EA Nation was a set of services: the Aries lobby (older titles) or FESL with
+its Theater game browser (later ones), EA Messenger for friends and presence,
+and the ProtoMangle demangler that introduces peers. Rei Nation keeps that
+shape. Each game is an adapter that speaks its client's dialect of Aries or
+FESL and composes shared services (the demangler, Messenger presence) and
+shared PostgreSQL storage, so adding a game means writing its adapter, not a
+new server.
 
-**NASCAR Thunder 2004** (US PS2, `SLUS-20824`) is the first adapter. Testing used two PCSX2 clients on a LAN.
+- [Architecture](docs/architecture.md): layout, how games compose services, shared accounts, adding a game
+- [Service reference](docs/services/README.md): what each shared service does and which games use it
+- [Deployment](docs/deployment.md): configuration, relays, backups, upgrades and automatic deployment
+- [Logging](docs/logging.md)
+- Per-game protocol notes and status: `docs/games/<key>/`
 
-| Feature | Status |
-| --- | --- |
-| Account creation, persona selection and login | ✅ tested in game |
-| Regional rooms, player previews and created rooms | ✅ tested in game |
-| Head-to-head challenges and declines | ✅ tested in both directions |
-| Direct and relayed race traffic | ✅ tested on a LAN |
-| Ranked results after a lobby reconnect | ✅ a ranked result updated both drivers' standings |
-| EA Messenger buddy presence and direct messages | ✅ tested between two clients after a race |
-| Inbox replay, account recovery and relay ownership | 🧪 covered by automated tests |
-| Physical consoles, other disc regions and Internet NAT combinations | 🧪 awaiting wider testing |
-| Relay for EA SPORTS Talk | Unimplemented |
+## Supported games
 
-**GoldenEye: Rogue Agent** (US PS2, `SLUS-21064`) has a `gera` adapter that uses EA FESL. Two PCSX2 machines on one LAN have signed in, registered accounts and personas, come online in the messenger, hosted, joined and played a full match. Stats, leaderboards and buddy lists are implemented but not yet tried in game. Play between different networks has not been tested. An optional UDP relay for strict NATs (`cmd/rei-relay`, ported from the TimeSplitters server) has only loopback tests. Voice chat is not done. See the [GoldenEye notes](docs/games/gera/online-map.md) and [Internet play](docs/games/gera/internet-play.md).
+| Game | Platform | Key | Protocol | Status |
+| --- | --- | --- | --- | --- |
+| NASCAR Thunder 2004 | PS2 (`SLUS-20824`) | `nascar04` | Aries | Lobby, challenges, races, rankings and Messenger tested with two PCSX2 clients on a LAN ([notes](docs/games/nascar04/online-map.md)) |
+| GoldenEye: Rogue Agent | PS2 (`SLUS-21064`) | `gera` | FESL | Sign-in, Messenger and a full LAN match played on PCSX2; Internet play and voice untested ([notes](docs/games/gera/online-map.md), [Internet play](docs/games/gera/internet-play.md)) |
+| TimeSplitters: Future Perfect | PS2 (`SLUS-21148`) | `tsfp` | FESL | Sign-in tested on a stock PS2; matchmaking, Messenger and map sharing covered by automated tests ([notes](docs/games/tsfp/online-map.md)) |
 
-The client owns race simulation. The server handles accounts, rooms, Messenger, peer setup, and ranked statistics. Message history is restored after the client loads its buddy and ignore lists. The game can display restored messages as unread again.
+[Adding a game](docs/architecture.md#adding-a-title) covers bringing another
+title, from any platform, onto the server.
 
-**TimeSplitters: Future Perfect** (US PS2, `SLUS-21148`) is enabled alongside NASCAR 04 by default.
+NASCAR 04 and TSFP are enabled by default; set `REI_NATION_GAMES` to a
+comma-separated list of keys (for example `nascar04,gera,tsfp`) to choose.
 
-| Feature | Status |
-| --- | --- |
-| FESL account login and persona selection | ✅ tested on a stock PS2 |
-| Theater matchmaking and endpoint discovery | 🧪 covered by automated tests |
-| Messenger friends, presence and offline messages | 🧪 covered by automated tests |
-| Map sharing, ratings and persona statistics | 🧪 covered by automated tests |
-| Direct play on a LAN | 🧪 ready for a two-console test |
-| Internet play and the optional UDP relay | 🧪 awaiting WAN and NAT-compatibility tests |
+## Running a server
 
-The TSFP adapter uses the retail client's SSLv2 transport and keeps
-title-specific wire behavior under `internal/games/tsfp`. See the
-[TSFP operator guide](docs/games/tsfp/online-map.md) for its service flow and
-remaining validation work.
-
-**One account works in every game.** Accounts, personas, friends, blocks and
-Messenger presence are shared: a friend added in GoldenEye is on your NASCAR
-and TSFP buddy lists, and shows as online while playing another title.
-Statistics, rankings, maps and Messenger mail stay with the game they belong
-to. See [shared accounts](docs/architecture.md#shared-accounts).
-
-## How it fits together
-
-```text
-PS2 / PCSX2 ── DNS ──────────▶ your resolver
-     ├── DNAS ───────────────▶ separately configured DNAS service
-     ├── NASCAR Aries ───────▶ Rei Nation TCP 10600
-     ├── NASCAR Messenger ───▶ Rei Nation TCP 5000
-     ├── TSFP FESL ──────────▶ Rei Nation TCP 18070
-     ├── TSFP Theater ───────▶ Rei Nation TCP and UDP 18071
-     ├── TSFP Messenger ─────▶ Rei Nation TCP 18072
-     └── Game traffic ───────▶ the other console directly or through a configured relay
-```
-
-The lobby issues the key used to authenticate Messenger on its own connection. The game can close and reopen its lobby socket during a race while Messenger stays connected. The [NASCAR 04 network map](docs/games/nascar04/online-map.md) covers the wire protocol and result flow.
-
-## DNS redirects
-
-Point `ps2nascar04.ea.com` at the IPv4 address your PS2 or PCSX2 clients use to reach the server. Use that same address for `REI_NATION_PUBLIC_IP` in `.env`.
-
-```text
-address=/ps2nascar04.ea.com/192.0.2.10
-```
-
-Replace `192.0.2.10` with your server address. The line above is for dnsmasq. Use [configs/nascar04.dns.yaml](configs/nascar04.dns.yaml) for revive-dns.
-
-For GoldenEye: Rogue Agent, add `gera` to `REI_NATION_GAMES` and point both FESL names at the server. Voice chat also looks up `demangler.ea.com`. Use [configs/gera.dns.yaml](configs/gera.dns.yaml) for revive-dns.
-
-```text
-address=/gera.en_US.fesl.ea.com/192.0.2.10
-address=/gera.fesl.ea.com/192.0.2.10
-address=/demangler.ea.com/192.0.2.10
-```
-
-Configure the PS2 network profile or PCSX2 to use your resolver and keep DNAS routing configured separately.
-
-For TSFP, redirect `tsfp.fesl.ea.com` to the same advertised address. A [revive-dns example](configs/tsfp.dns.yaml) is available. The two titles can share the resolver.
-
-## Running the server
-
-Use Docker Compose on a Linux host with host networking.
+Requires Docker with Compose on a Linux host.
 
 ```sh
 git clone https://github.com/dead-game-entrepreneurs/rei-nation.git
 cd rei-nation
 cp .env.example .env
 chmod 600 .env
-```
-
-Set `REI_NATION_PUBLIC_IP` in `.env` to the server's LAN or public IPv4 address.
-Choose a unique `POSTGRES_PASSWORD`. NASCAR 04 and TSFP run together by
-default. Set `REI_NATION_GAMES` only when intentionally limiting a deployment
-to a subset of the supported adapters. Then start the stack.
-
-```sh
+# Set REI_NATION_PUBLIC_IP (the IPv4 players reach) and POSTGRES_PASSWORD.
 docker compose up -d --build --wait
 docker compose logs -f rei-nation
 ```
 
-Allow these ports for the features you use.
+Compose starts PostgreSQL and the server. The server uses host networking so it
+sees players' real addresses; set `REI_NATION_BIND` to the address it should
+listen on if the host has several. [Deployment](docs/deployment.md) covers the
+other settings, account recovery mail, relays, backups, upgrades and migrating
+an original TSFP server.
 
-| Port | Purpose |
+### DNS
+
+Point these names at `REI_NATION_PUBLIC_IP` for every enabled game:
+
+| Game | Names |
 | --- | --- |
-| TCP 10600 | Aries directory and lobby |
-| TCP 5000 | EA Messenger |
-| TCP and UDP 3658 | Shared [ProtoMangle demangler](docs/services/demangler.md) for GoldenEye voice chat. It opens at startup whenever NASCAR or GoldenEye is selected, and startup fails if another process holds either socket. NASCAR's race relay also receives guest traffic on UDP 3658. |
-| UDP 3659, 9999 | NASCAR peer relay |
-| TCP 18070 | TSFP FESL |
-| TCP and UDP 18071 | TSFP Theater and endpoint discovery |
-| TCP 18072 | TSFP Messenger |
-| TCP 18073 | Optional remote-relay control; restrict to the registered relay IP |
-| UDP 20000–20255 | Optional TSFP peer relay on its separate public address |
-| TCP 18040 | GoldenEye FESL (SSL 2.0), when `gera` is enabled |
-| TCP and UDP 18041 | GoldenEye Theater and endpoint discovery |
-| TCP 18042 | GoldenEye Messenger |
-| TCP 18043 | Optional GoldenEye relay-node sign-in; restrict to the registered relay IP |
+| `nascar04` | `ps2nascar04.ea.com` |
+| `gera` | `gera.en_US.fesl.ea.com`, `gera.fesl.ea.com`, and `demangler.ea.com` for voice chat |
+| `tsfp` | `tsfp.fesl.ea.com` |
 
-PostgreSQL and `/healthz` bind to the host loopback interface on ports `55434` and `8086` by default. `docker compose down` stops both services and keeps the database volume. The legacy client uses plaintext Aries on the network. Create an account password dedicated to the game.
+`configs/` has [revive-dns](configs/nascar04.dns.yaml) examples for each game;
+with dnsmasq, one line per name does it (`address=/ps2nascar04.ea.com/192.0.2.10`).
+Everything else (Messenger, Theater and relay addresses) is handed to the game
+by the server. Platform services the games check first, such as the PS2's
+DNAS, are not part of this repository; use your existing setup for those.
 
-The image includes the TSFP FESL certificate and key under `/tsfp-certs`, so
-Compose does not need a certificate volume. Direct binary runs can override the
-paths with `REI_NATION_TSFP_CERT` and `REI_NATION_TSFP_KEY`.
-Because direct binary runs also select both games by default, they must point
-those variables at readable certificate files (for a source checkout, use
-`configs/tsfp-certs/fesl-cert.pem` and `configs/tsfp-certs/fesl-key.pem`). An
-existing NASCAR-only binary deployment can instead keep its previous behavior
-with `REI_NATION_GAMES=nascar04`.
+### Ports to open
+
+| Game | TCP | UDP |
+| --- | --- | --- |
+| `nascar04` | 10600 (lobby), 5000 (Messenger) | 3659, 9999 (race relay) |
+| `gera` | 18040 (FESL), 18041 (Theater), 18042 (Messenger); 18043 for relay nodes, from their addresses only | 18041 |
+| `tsfp` | 18070 (FESL), 18071 (Theater), 18072 (Messenger); 18073 for the remote relay, from its address only | 18071; relay 20000-20255 on its own address |
+| shared | 3658 ([demangler](docs/services/demangler.md)), when `nascar04` or `gera` is enabled | 3658 (demangler, and NASCAR guests' race traffic) |
+
+PostgreSQL and `/healthz` stay on loopback (ports 55434 and 8086).
 
 ### Relay
 
-Set `REI_NATION_RELAY` in `.env` to choose the route before matchmaking hands off to the clients.
+The stock clients accept one peer endpoint per attempt and cannot retry
+through a relay after a direct failure, so the server picks the route before
+handing peers to each other. `REI_NATION_RELAY` chooses it: `auto` (default)
+relays peers on distinct public addresses once the host's mapping is verified,
+`always` relays whenever the peers' addresses differ (for Internet play), and
+`off` keeps play direct. GoldenEye and TSFP can also use relay nodes on other
+hosts ([relays](docs/deployment.md#relays)).
 
-| Value | Behavior |
-| --- | --- |
-| `auto` | Uses direct play until the host's public mapping is verified, then selects the relay for distinct public addresses. |
-| `always` | Prefers the relay when both peers have distinct source IPv4 addresses, including on a LAN. |
-| `off` | Uses direct play. |
+## Accounts, data and logs
 
-For TSFP, relay members are pinned to the UDP address observed during matchmaking; packets from another source port are rejected. This requires endpoint-independent NAT behavior: a NAT that assigns a different public source port for Theater and relay traffic cannot use the relay. If both consoles share an address, the server offers direct play. The stock client accepts one endpoint per attempt and has no automatic relay retry. NASCAR race traffic uses the relay independently; EA SPORTS Talk uses UDP `6000` directly between peers.
+One account and its personas work in every game, and friends, blocks and
+Messenger presence are shared: a friend added in GoldenEye is on your NASCAR
+and TSFP buddy lists and shows as online while playing another game. Stats,
+rankings, maps and Messenger mail stay with the game they belong to
+([shared accounts](docs/architecture.md#shared-accounts)).
 
-If the remote relay restarts or expires an active room, Rei Nation tears down
-that match when it detects the lost state so players restart matchmaking with
-current relay ports instead of continuing with stale destinations.
+Everything lives in PostgreSQL (the `postgres` volume), with the schema in
+numbered migrations applied at startup. Passwords are stored as bcrypt hashes,
+but the games send them with obsolete or no protection, so players should use a
+password unique to the game. Back up with `pg_dump`
+([backup and restore](docs/deployment.md#backup-and-restore)).
 
-The TSFP relay must use a public IPv4 distinct from Theater. If that address is
-assigned to the same host, set `REI_NATION_TSFP_RELAY_IP` and leave the remote
-relay settings empty. For a separate relay host, also set
-`REI_NATION_TSFP_RELAY_TOKENS`, `REI_NATION_TSFP_RELAY_CONTROL_CERT`, and
-`REI_NATION_TSFP_RELAY_CONTROL_KEY`. The token registry uses the original
-`name sha256:<digest> public-ip` format and stores no plaintext token.
-
-Build the remote node and install the supplied systemd unit and environment
-template from `deploy/`. The node keeps the plaintext token in its root-owned
-token file, pins the control certificate, and dials Theater over TLS. Theater
-also verifies the token digest, node name, declared public address, and TCP
-source address. Allow its UDP range publicly and allow TCP 18073 on Theater
-only from the registered relay address.
-
-```sh
-CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tsfp-relay ./cmd/tsfp-relay
-```
-
-GoldenEye has its own optional relay, `cmd/rei-relay`. Register a node with
-`rei-relay setup`, then set `REI_NATION_GERA_RELAY_DIR=/gera-relay` and point
-`REI_NATION_GERA_RELAY_HOST_DIR` at the directory it wrote; Compose mounts it
-read-only. `REI_NATION_GERA_RELAY_FORCE` lists personas that always join through
-a relay. See [GoldenEye Internet play](docs/games/gera/internet-play.md#relay).
-
-### Logs
-
-The server logs JSON to stderr (`docker compose logs -f rei-nation`). Set
-`REI_NATION_LOG_LEVEL=debug` in `.env` to troubleshoot: it adds every Aries
-frame header and FESL transaction name, never field values or message text.
-Raise `REI_NATION_LOG_MAX_SIZE` and `REI_NATION_LOG_MAX_FILES` with it so Docker
-keeps enough history. See [logging](docs/logging.md) for levels and fields.
-
-### Messenger and account recovery
-
-If the game's fast sign-in restores the lobby but Messenger still errors, sign out of EA Online and sign back in to rerun the game's Messenger startup.
-
-To enable **Forgot Account Name** and **Forgot Password**, configure `REI_NATION_SMTP_ADDR` and `REI_NATION_SMTP_FROM`. The mail server must support STARTTLS. Set `REI_NATION_SMTP_USER` and `REI_NATION_SMTP_PASSWORD` if it requires authentication. A recovery password expires after 30 minutes or becomes the account password on first use. Players can then choose another password with **Edit Account**.
-
-### Upgrading
-
-The server migrates its database at startup, and an upgraded database cannot
-go back to an older release. Stop the server and take a backup before
-upgrading; to roll back, restore the backup before starting the older
-release. See [migrations](docs/architecture.md#migrations).
-
-```sh
-docker compose stop rei-nation
-docker compose exec -T postgres pg_dump -U eanation -Fc eanation > rei-nation-backup.dump
-```
-
-### Production backups
-
-The RackNerd deployment backs up PostgreSQL the same way Tubisoft does:
-
-- **Before every deployment**, [`deploy/racknerd-deploy.sh`](deploy/racknerd-deploy.sh)
-  (installed as `/usr/local/sbin/rei-nation-deploy`) stops the server, so no
-  write lands after the dump, and dumps the database with the still-deployed
-  `compose.yaml` into
-  `~/rei-nation/backups/pre-deploy-<UTC time>-<revision>/eanation.dump`,
-  checks the archive is readable, and prints the path. It keeps the ten newest
-  after a successful deployment; a failed dump restarts the deployed release. If
-  a failed deployment has no healthy rollback, it writes `~/rei-nation/recovery-required` naming the dump
-  and refuses further deployments until an operator removes it.
-- **Daily**, [`deploy/racknerd-backup.sh`](deploy/racknerd-backup.sh)
-  (installed as `~/rei-nation/bin/backup`, run at 03:37 UTC by
-  `/etc/cron.d/rei-nation-backup`, logging to `~/rei-nation/backup.log`) writes
-  a verified dump to `~/rei-nation/backups/<UTC time>/eanation.dump` and keeps
-  fourteen.
-
-Backups stay on the host with mode 0700/0600; copy them off-host as well. To
-restore after a failed migration, use the pre-deploy dump the failed
-deployment printed (a daily dump may postdate the migration):
-
-```sh
-dump=backups/pre-deploy-<UTC time>-<revision>/eanation.dump  # from the deploy's output
-cd ~/rei-nation && bash -euo pipefail -s "$dump" <<'RESTORE'
-# A child shell: the lock and any failure end with it.
-dump=$1
-exec 9>deploy.lock && flock 9    # no deployment can start meanwhile
-compose() { docker compose --env-file .env "$@"; }
-compose exec -T postgres pg_restore --list < "$dump" > /dev/null   # check before dropping
-compose stop rei-nation < /dev/null
-# exec reads stdin, which here is this script: give each exec its own input.
-compose exec -T postgres dropdb -U eanation --if-exists eanation < /dev/null
-compose exec -T postgres createdb -U eanation eanation < /dev/null
-compose exec -T postgres pg_restore -U eanation -d eanation --no-owner \
-  --exit-on-error --single-transaction < "$dump"
-REI_NATION_IMAGE=rei-nation:rollback compose up -d --no-build --wait --wait-timeout 90 rei-nation
-rm -f recovery-required          # allow deployments again, only once healthy
-RESTORE
-```
-
-Start the release that matches the dump (`rei-nation:rollback` is the image
-that ran before the failed deployment, and `compose.yaml` was already put
-back).
-
-### Migrating an original TSFP server
-
-The SQLite importer preserves account IDs, legacy passwords, personas,
-friendships, queued messages, maps and map ratings. Take a consistent copy of
-the original `accounts.sqlite3`, initialize an empty Rei Nation database, stop
-the Rei Nation process while importing, and run:
-
-```sh
-set -e
-docker compose up -d --build --wait
-docker compose stop rei-nation
-import_sql="$(mktemp)"
-trap 'rm -f "$import_sql"' EXIT
-python3 scripts/migrate-tsfp-sqlite.py /path/to/accounts.sqlite3 > "$import_sql"
-docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U eanation -d eanation < "$import_sql"
-docker compose start rei-nation
-```
-
-The importer is transactional and refuses to load into a database that already
-contains accounts. When legacy accounts reuse one recovery email, the first
-account keeps it and later duplicates are cleared to satisfy Rei Nation's unique
-email rule. The retired Django production database has already been migrated;
-its one-time importer is intentionally not part of the active server tooling.
+Logs contain client IP addresses and account and persona names, so keep them as
+private as the database; passwords, message text and keys are never logged.
+`REI_NATION_LOG_LEVEL=debug` adds every frame header and FESL transaction.
 
 ## Development
 
-`scripts/go` runs the Go version pinned in [go.mod](go.mod) in Docker, so no
-local Go install is needed. These are the checks GitHub Actions runs:
+`scripts/go` runs the Go version pinned in [go.mod](go.mod) in Docker; no local
+Go install is needed.
 
 ```sh
 scripts/go fmt ./...
 scripts/go vet ./...
 scripts/go mod tidy -diff
-scripts/test-postgres -race ./...
-scripts/go build -o bin/rei-nation ./cmd/rei-nation
+scripts/go test ./...
+scripts/test-postgres -race ./...   # adds the PostgreSQL-backed tests
 python3 tools/publication_audit.py --git
 python3 -m unittest discover -s tools -p 'test_*.py'
-scripts/test-integration.sh
+scripts/test-integration.sh         # the real Compose stack; needs a local Go with cgo
 ```
 
-The publication audit reads tracked and staged files, so `git add` new files
-first. It rejects key material, home-directory paths, real email addresses and
-network addresses outside the documentation ranges (tests may also use private
-ones), and prints locations without the matched values.
+The race detector needs cgo, which the default image lacks: use
+`scripts/test-postgres` as above. The audit's `--git` mode checks tracked and
+staged files, so `git add` new files before running it.
+`scripts/test-integration.sh` starts a disposable loopback Compose project and
+runs NASCAR's and TSFP's flows against its listeners and PostgreSQL;
+`REI_NATION_TEST_BIND`, `REI_NATION_TEST_PG_PORT` and
+`REI_NATION_TEST_HEALTH_PORT` move it if the defaults are taken.
 
-`scripts/go test ./...` is a quick run that skips the PostgreSQL-backed
-tests. `scripts/test-postgres` starts a disposable PostgreSQL container and
-runs every test against it; pass `go test` arguments to narrow it.
+Tests use testify. Suites that test a package through its public API live in
+`tests/`; unit tests of internals sit next to the code. CI ("Test and audit")
+runs formatting, vet, the race-detector suite against PostgreSQL, the
+publication audit, and the Compose stack with the integration tests. A push to
+`main` that passes it is deployed automatically, which restarts the server
+([automatic deployment](docs/deployment.md#automatic-deployment)). Pull
+requests are reviewed by CodeRabbit (`.coderabbit.yaml`); [AGENTS.md](AGENTS.md)
+collects the contribution rules, and changing a game's connectivity needs the
+relay assessment described in [Adding a game](docs/architecture.md#adding-a-title).
 
-Run `scripts/test-integration.sh` on Linux with Docker, OpenSSL and a local install of the go.mod Go version with cgo (it runs the host's `go test -race`) to test NASCAR's deployed sockets and TSFP's PostgreSQL-backed service flows in a disposable Compose project. It binds the test stack to loopback. `REI_NATION_TEST_BIND`, `REI_NATION_TEST_PG_PORT`, and `REI_NATION_TEST_HEALTH_PORT` can move the test listeners if their defaults are already in use.
-
-Pushes to `main` deploy both the server and remote TSFP relay only after the
-"Test and audit" workflow passes, and only while that revision is still the tip
-of `main` (a newer push deploys itself). Deployment credentials live in the
-protected `production` GitHub environment, never in the public repository.
-Deploys run without manual approval; the environment only limits them to `main`. The SSH key is
-also restricted on each host to the matching script under `deploy/`.
-
-Title adapters live under `internal/games/<key>` and compose the shared
-services under `internal/service` (the ProtoMangle demangler and Messenger
-presence). `internal/server` binds listeners and runs them,
-`internal/protocol` handles Aries, FESL and SSLv2, and `internal/storage`
-holds the PostgreSQL schema and queries. The [architecture](docs/architecture.md)
-and [service pages](docs/services/README.md) describe how they fit together,
-and [AGENTS.md](AGENTS.md) collects the contribution rules.
+No game assets, extracted code, captures, credentials or deployment secrets are
+distributed.
 
 ## Credits
 
@@ -345,4 +168,6 @@ and [AGENTS.md](AGENTS.md) collects the contribution rules.
 
 ## License
 
-Rei Nation is distributed under the [GNU General Public License, version 3](LICENSE). It is an independent preservation project. Game names belong to their respective owners.
+Original project code is licensed under the [GNU General Public License,
+version 3](LICENSE). It is an independent preservation project; game names
+belong to their respective owners.

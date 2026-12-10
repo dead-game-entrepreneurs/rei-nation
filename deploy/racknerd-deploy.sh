@@ -14,7 +14,7 @@ fi
 exec 9>"$root/deploy.lock"
 flock 9
 # A failed deployment that may have migrated the database names its pre-deploy dump here;
-# nothing deploys until an operator restores it and removes the marker (README, Upgrading).
+# nothing deploys until an operator restores it and removes the marker (docs/deployment.md).
 if [[ -e $root/recovery-required ]]; then
   echo "Recovery pending; not deploying: $(cat "$root/recovery-required")" >&2
   exit 1

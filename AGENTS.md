@@ -100,7 +100,7 @@ passes (`.github/workflows/deploy.yml`), so work on a branch.
 Keep handwritten code comments to about two lines; explain why the code is
 needed or what constraint it preserves, and put longer explanations in
 `docs/games/<key>/` or `docs/services/` with a link. Update `.env.example`,
-`compose.yaml` and the README together when an operator-facing setting or port
+`compose.yaml`, the README and [deployment](docs/deployment.md) together when an operator-facing setting or port
 changes, and keep the [architecture](docs/architecture.md) and
 [service pages](docs/services/README.md) current with the code. Put title DNS
 examples in `configs/` with documentation addresses. Keep synthetic test
