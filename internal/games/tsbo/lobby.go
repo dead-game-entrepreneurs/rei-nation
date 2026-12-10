@@ -1,0 +1,318 @@
+package tsbo
+
+import (
+	"crypto/rand"
+	"encoding/binary"
+	"log/slog"
+	"net/netip"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
+)
+
+type room struct {
+	id      int
+	name    string
+	limit   int
+	members map[*player]bool
+}
+
+// initialRooms are breakin-in's neighbourhood lobbies, each limited to 24.
+func initialRooms() []*room {
+	names := []string{"Veronaville", "Strangetown", "Pleasantview", "Belladonna Cove", "Riverblossom Hills"}
+	rooms := make([]*room, len(names))
+	for i, name := range names {
+		rooms[i] = &room{id: i + 1, name: name, limit: 24, members: make(map[*player]bool)}
+	}
+	return rooms
+}
+
+type challenge struct {
+	to   *player
+	host bool
+	kind string
+}
+
+// peerSession is one +ses handoff and the demangler and relay holds it took.
+type peerSession struct {
+	release []func()
+}
+
+// lobbyEvent carries what handleLobby logs after the lobby lock is released.
+type lobbyEvent struct {
+	unsupported  string
+	started      bool
+	host, guest  uint64
+	route        string
+	refusedPair  bool
+	relayRefused bool
+}
+
+func (e lobbyEvent) log(log *slog.Logger) {
+	if e.unsupported != "" {
+		log.Debug("unsupported Aries command", "command", e.unsupported)
+	}
+	if e.started {
+		log.Info("Bustin' Out session handed off", "host_connection", e.host, "guest_connection", e.guest,
+			"fallback", e.route)
+	}
+	if e.relayRefused {
+		log.Warn("Bustin' Out relay full or address busy; fallback is direct ProtoMangle", "host_connection", e.host)
+	}
+	if e.refusedPair {
+		log.Warn("demangler session limit reached; session pair not admitted", "host_connection", e.host)
+	}
+}
+
+func (l *lobby) handleLobby(p *player, tag string, f map[string]string) lobbyEvent {
+	// breakin-in ignores lobby commands before a persona is selected.
+	if p.persona == "" || l.online[strings.ToLower(p.persona)] != p {
+		return lobbyEvent{}
+	}
+	switch tag {
+	case "move":
+		l.move(p, nameValue(f["NAME"]))
+	case "mesg":
+		l.message(p, f)
+	case "auxi":
+		if text, ok := f["TEXT"]; ok && wireText(text, 2048) {
+			p.auxi = text
+		}
+		p.client.Send(aries.Reply("auxi", map[string]string{"TEXT": p.auxi}))
+		if p.room != nil {
+			info := userInfo(p)
+			for member := range p.room.members {
+				member.client.Send(info)
+			}
+		}
+	case "chal":
+		return l.challenge(p, f)
+	case "user":
+		p.client.Send(aries.Reply("user", map[string]string{
+			"PERS": p.persona, "LAST": wireTime(time.Now()), "STAT": "", "ADDR": p.client.Addr().String(),
+			"SERV": l.env.PublicIP.String(), "RANK": "99999", "MESG": p.account.Name,
+		}))
+	case "onln":
+		// breakin-in answers with a +usr row and an echo; an offline name gets onlnimst.
+		target := l.online[strings.ToLower(nameValue(f["PERS"]))]
+		if target == nil {
+			p.client.Send(aries.Reply("onlnimst", nil))
+			break
+		}
+		p.client.Send(userInfo(target))
+		roomName := ""
+		if target.room != nil {
+			roomName = target.room.name
+		}
+		p.client.Send(aries.Reply("onln", map[string]string{"PERS": target.persona, "ROOM": roomName}))
+	default:
+		// breakin-in leaves unknown commands, including room creation, unanswered.
+		return lobbyEvent{unsupported: tag}
+	}
+	return lobbyEvent{}
+}
+
+func (l *lobby) findRoom(name string) *room {
+	for _, r := range l.rooms {
+		if strings.EqualFold(r.name, name) {
+			return r
+		}
+	}
+	return nil
+}
+
+func (l *lobby) move(p *player, name string) {
+	l.leave(p)
+	r := l.findRoom(name)
+	if r == nil {
+		p.client.Send(aries.Reply("move", map[string]string{"NAME": ""}))
+		return
+	}
+	if len(r.members) >= r.limit {
+		p.client.Send(aries.Reply("movefull", nil))
+		return
+	}
+	p.room = r
+	r.members[p] = true
+	id := strconv.Itoa(r.id)
+	p.client.Send(aries.Reply("move", map[string]string{
+		"IDENT": id, "NAME": r.name, "COUNT": strconv.Itoa(len(r.members)), "FLAGS": "C",
+	}))
+	p.client.Send(aries.Reply("+who", map[string]string{
+		"I": strconv.FormatInt(p.personaID, 10), "N": p.persona, "M": p.account.Name, "F": "",
+		"A": p.client.Addr().String(), "S": "", "X": p.auxi, "R": r.name, "RI": id, "RF": "C", "RT": "1",
+	}))
+	// breakin-in lists the joining Sim to everyone in the room, including itself.
+	info := userInfo(p)
+	for member := range r.members {
+		member.client.Send(info)
+		if member != p {
+			p.client.Send(userInfo(member))
+		}
+	}
+	l.broadcastPopulation(r)
+}
+
+// leave drops p's challenges and room membership and tells the room.
+func (l *lobby) leave(p *player) {
+	p.pending = challenge{}
+	for _, other := range l.online {
+		if other.pending.to == p {
+			other.pending = challenge{}
+		}
+	}
+	r := p.room
+	if r == nil {
+		return
+	}
+	p.room = nil
+	delete(r.members, p)
+	gone := aries.Reply("+usr", map[string]string{"I": strconv.FormatInt(p.personaID, 10), "T": "1"})
+	left := aries.Reply("+msg", map[string]string{"F": "C", "T": "\"has left the room\"", "N": p.persona})
+	for member := range r.members {
+		member.client.Send(gone)
+		member.client.Send(left)
+	}
+	l.broadcastPopulation(r)
+}
+
+func (l *lobby) broadcastPopulation(r *room) {
+	pop := aries.Reply("+pop", map[string]string{"Z": strconv.Itoa(r.id) + "/" + strconv.Itoa(len(r.members))})
+	for _, p := range l.online {
+		p.client.Send(pop)
+	}
+}
+
+func roomInfo(r *room) aries.Frame {
+	return aries.Reply("+rom", map[string]string{
+		"I": strconv.Itoa(r.id), "N": r.name, "H": "Rei Nation", "F": "CK",
+		"T": strconv.Itoa(len(r.members)), "L": strconv.Itoa(r.limit), "P": "0",
+	})
+}
+
+func userInfo(p *player) aries.Frame {
+	return aries.Reply("+usr", map[string]string{
+		"I": strconv.FormatInt(p.personaID, 10), "N": p.persona, "M": p.account.Name, "F": "H",
+		"A": p.client.Addr().String(), "P": "0", "S": "", "X": p.auxi, "G": "0", "T": "2",
+	})
+}
+
+func (l *lobby) message(p *player, f map[string]string) {
+	text, attr := f["TEXT"], f["ATTR"]
+	if !wireText(text, 2048) || !wireText(attr, 16) {
+		return
+	}
+	msg := map[string]string{"N": p.persona, "T": text}
+	if target, private := f["PRIV"]; private {
+		// Private attributes N<x> arrive at the recipient as EP<x>.
+		if len(attr) > 1 && attr[0] == 'N' {
+			msg["F"] = "EP" + attr[1:]
+		}
+		if to := l.online[strings.ToLower(nameValue(target))]; to != nil {
+			to.client.Send(aries.Reply("+msg", msg))
+		}
+		return
+	}
+	if p.room != nil {
+		frame := aries.Reply("+msg", msg)
+		for member := range p.room.members {
+			member.client.Send(frame)
+		}
+	}
+}
+
+// challenge pairs two Sims who name each other in chal; the one sending
+// HOST=1 hosts. PERS=* withdraws, as in breakin-in.
+func (l *lobby) challenge(p *player, f map[string]string) lobbyEvent {
+	p.pending = challenge{}
+	target := nameValue(f["PERS"])
+	to := l.online[strings.ToLower(target)]
+	if target == "*" || to == nil || to == p || p.room == nil || to.room != p.room {
+		return lobbyEvent{}
+	}
+	p.pending = challenge{to: to, host: f["HOST"] == "1", kind: f["KIND"]}
+	if to.pending.to != p {
+		return lobbyEvent{}
+	}
+	host, guest := p, to
+	switch {
+	case p.pending.host:
+	case to.pending.host:
+		host, guest = to, p
+	default:
+		return lobbyEvent{}
+	}
+	kind := host.pending.kind
+	p.pending, to.pending = challenge{}, challenge{}
+	return l.startSession(host, guest, kind)
+}
+
+func (l *lobby) endSession(p *player) {
+	if s := p.session; s != nil {
+		for _, release := range s.release {
+			release()
+		}
+		for _, q := range l.players {
+			if q.session == s {
+				q.session = nil
+			}
+		}
+	}
+}
+
+// startSession sends +ses to both Sims. The client tries the +ses address for
+// 10 s, then asks the demangler, whose answer may point at the relay.
+func (l *lobby) startSession(host, guest *player, kind string) lobbyEvent {
+	l.endSession(host)
+	l.endSession(guest)
+	hostIP, guestIP := host.client.Addr(), guest.client.Addr()
+	event := lobbyEvent{started: true, host: host.client.ID(), guest: guest.client.ID(), route: "protomangle"}
+	s := &peerSession{}
+	var via netip.AddrPort
+	if release, refused := l.relay.admit(hostIP, guestIP); release != nil {
+		s.release = append(s.release, release)
+		via, event.route = l.relay.endpoint, "relay"
+	} else {
+		event.relayRefused = refused
+	}
+	now := time.Now()
+	if l.demangler != nil {
+		// The game names its ProtoMangle session after the host persona.
+		expires := now.Add(5 * time.Minute)
+		var release func()
+		var ok bool
+		if via.IsValid() {
+			release, ok = l.demangler.AdmitVia(host.persona, hostIP, guestIP, expires, via)
+		} else {
+			release, ok = l.demangler.Admit(host.persona, hostIP, guestIP, expires)
+		}
+		s.release = append(s.release, release)
+		event.refusedPair = !ok
+	}
+	host.session, guest.session = s, s
+	var random [4]byte
+	rand.Read(random[:])
+	seed := strconv.FormatUint(uint64(binary.BigEndian.Uint32(random[:])%2147483647)+1, 10)
+	roomName := host.room.name
+	for _, pair := range [][2]*player{{host, guest}, {guest, host}} {
+		self, other := pair[0], pair[1]
+		address := other.client.Addr().String()
+		switch {
+		case via.IsValid() && l.relay.forced():
+			// Forced relay sends the direct attempt to this server, where it fails.
+			address = l.env.PublicIP.String()
+		case hostIP == guestIP && other.reported.IsValid():
+			address = other.reported.String()
+		}
+		self.client.Send(aries.Reply("+ses", map[string]string{
+			"IDENT": "1", "WHEN": wireTime(now), "NAME": "session", "HOST": host.persona, "ROOM": roomName,
+			"COUNT": "2", "USERFLAGS": "0", "SYSFLAGS": "0", "KIND": kind,
+			"SELF": self.persona, "OPPO": other.persona, "OPID": strconv.FormatInt(other.personaID, 10),
+			"P1": host.persona, "P2": guest.persona, "P3": "", "P4": "", "AUTH": "",
+			"ADDR": address, "FROM": address, "SEED": seed,
+		}))
+	}
+	return event
+}

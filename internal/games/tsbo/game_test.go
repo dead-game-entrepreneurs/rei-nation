@@ -1,0 +1,303 @@
+package tsbo
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/game"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/service/demangler"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
+)
+
+type testStore struct {
+	mu       sync.Mutex
+	accounts map[string]storage.Account
+	personas map[string]testPersona
+}
+
+type testPersona struct {
+	owner int64
+	storage.Persona
+}
+
+func newTestStore() *testStore {
+	return &testStore{accounts: map[string]storage.Account{}, personas: map[string]testPersona{}}
+}
+
+func (s *testStore) CreateAccount(_ context.Context, a storage.Account) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := strings.ToLower(a.Name)
+	if _, exists := s.accounts[key]; exists {
+		return storage.ErrConflict
+	}
+	a.ID = int64(len(s.accounts)) + 1
+	s.accounts[key] = a
+	return nil
+}
+
+func (s *testStore) Account(_ context.Context, name string) (storage.Account, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, ok := s.accounts[strings.ToLower(name)]
+	return a, ok, nil
+}
+
+func (s *testStore) CreatePersona(_ context.Context, account int64, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.personas[strings.ToLower(name)]; exists {
+		return storage.ErrConflict
+	}
+	s.personas[strings.ToLower(name)] = testPersona{owner: account,
+		Persona: storage.Persona{ID: int64(len(s.personas)) + 1, Name: name}}
+	return nil
+}
+
+func (s *testStore) Personas(_ context.Context, account int64) ([]storage.Persona, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []storage.Persona
+	for _, persona := range s.personas {
+		if persona.owner == account {
+			out = append(out, persona.Persona)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// Synthetic SSC2 encoding of "pass" from the upstream codec test.
+const testPassword = "~Kbx&4f|xq>a[zLz0Z%7F%25Rs9[He@ydyVb"
+
+type testClient struct {
+	t *testing.T
+	c net.Conn
+}
+
+func dialFrom(t *testing.T, addr, source string) testClient {
+	d := net.Dialer{Timeout: 3 * time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP(source)}}
+	c, err := d.Dial("tcp4", addr)
+	require.NoError(t, err)
+	t.Cleanup(func() { c.Close() })
+	return testClient{t, c}
+}
+
+func (c testClient) send(tag string, f map[string]string) {
+	c.t.Helper()
+	c.c.SetWriteDeadline(time.Now().Add(3 * time.Second))
+	require.NoError(c.t, aries.Reply(tag, f).Write(c.c))
+}
+
+// expect skips other frames until tag arrives with every listed field.
+func (c testClient) expect(tag string, fields map[string]string) map[string]string {
+	c.t.Helper()
+	c.c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	for {
+		f, err := aries.Read(c.c)
+		require.NoError(c.t, err, "waiting for %s %v", tag, fields)
+		name := f.Tag
+		if f.Code != [4]byte{} {
+			name += strings.TrimRight(string(f.Code[:]), "\x00")
+		}
+		if name != tag {
+			continue
+		}
+		got := f.Fields()
+		matches := true
+		for k, v := range fields {
+			if got[k] != v {
+				matches = false
+			}
+		}
+		if matches {
+			return got
+		}
+	}
+}
+
+func startLobby(t *testing.T, relayMode string) (string, *demangler.Service) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	open := func() *net.UDPConn {
+		s, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:0")))
+		require.NoError(t, err)
+		t.Cleanup(func() { s.Close() })
+		return s
+	}
+	public := netip.MustParseAddr("127.0.0.1")
+	d := demangler.New(demangler.Options{PublicIP: public})
+	gameSocket, voiceSocket := open(), open()
+	rt := Definition().New(title.Env{
+		Info: game.Info{Key: gameKey, TCPPort: lobbyPort}, PublicIP: public, Store: newTestStore(),
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Demangler: d, Relay: relayMode,
+		UDP: map[uint16]*net.UDPConn{relayPort: gameSocket, voicePort: voiceSocket},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- aries.Serve(ctx, ln, rt) }()
+	t.Cleanup(func() {
+		cancel()
+		assert.NoError(t, <-done)
+	})
+	return ln.Addr().String(), d
+}
+
+func signIn(t *testing.T, c testClient, account, persona string) {
+	t.Helper()
+	c.send("acct", map[string]string{"NAME": account, "PASS": testPassword})
+	c.expect("acct", map[string]string{"NAME": account})
+	c.send("auth", map[string]string{"NAME": account, "PASS": testPassword})
+	c.expect("auth", map[string]string{"NAME": account, "PERSONAS": ""})
+	c.expect("+rom", map[string]string{"N": "Riverblossom Hills", "L": "24"})
+	c.send("cper", map[string]string{"PERS": persona})
+	c.expect("cper", map[string]string{"PERS": persona})
+	c.send("pers", map[string]string{"PERS": persona})
+	c.expect("pers", map[string]string{"PERS": persona})
+}
+
+func lookup(d *demangler.Service, source, session string) string {
+	r := httptest.NewRequest("GET", "/getPeerAddress?myIP=192.168.1.20&myPort=3658&version=1.0", nil)
+	r.RemoteAddr = source + ":4242"
+	r.AddCookie(&http.Cookie{Name: "sessionID", Value: session})
+	w := httptest.NewRecorder()
+	d.ServeHTTP(w, r)
+	return w.Body.String()
+}
+
+func probe(t *testing.T, d *demangler.Service, source, session string) {
+	t.Helper()
+	_, tag, ok := strings.Cut(lookup(d, source, session), "tag-0=")
+	require.True(t, ok, "%s was not admitted under %q", source, session)
+	tag, _, _ = strings.Cut(tag, "\n")
+	d.Probe(netip.MustParseAddrPort(source+":3658"), []byte("sourceIP=192.168.1.20\r\nsourcePort=3658\r\ntag="+tag+"\r\n"))
+}
+
+func TestLobbyFlowHandsOffSession(t *testing.T) {
+	addr, d := startLobby(t, "auto")
+	host, guest := dialFrom(t, addr, "127.0.0.2"), dialFrom(t, addr, "127.0.0.3")
+	host.send("@dir", map[string]string{"PROD": "TSBO", "SLUS": "SLUS-20842"})
+	host.expect("@dir", map[string]string{"ADDR": "127.0.0.1", "PORT": "11100"})
+	host.send("skey", nil)
+	host.expect("skey", map[string]string{"SKEY": "$" + aries.SSC2Key})
+	host.send("auth", map[string]string{"NAME": "sim-host", "PASS": testPassword})
+	host.expect("authimst", nil)
+	signIn(t, host, "sim-host", "Bella Goth")
+	signIn(t, guest, "sim-guest", "Mortimer")
+
+	host.send("move", map[string]string{"NAME": "Pleasantview"})
+	host.expect("move", map[string]string{"NAME": "Pleasantview", "COUNT": "1", "FLAGS": "C"})
+	host.expect("+who", map[string]string{"N": "Bella Goth", "R": "Pleasantview"})
+	guest.send("move", map[string]string{"NAME": "Pleasantview"})
+	guest.expect("move", map[string]string{"NAME": "Pleasantview", "COUNT": "2"})
+	guest.expect("+usr", map[string]string{"N": "Bella Goth"})
+	host.expect("+usr", map[string]string{"N": "Mortimer", "A": "127.0.0.3"})
+	host.expect("+pop", map[string]string{"Z": "3/2"})
+
+	guest.send("mesg", map[string]string{"TEXT": "hi"})
+	host.expect("+msg", map[string]string{"N": "Mortimer", "T": "hi"})
+	host.send("mesg", map[string]string{"PRIV": "Mortimer", "TEXT": "come over", "ATTR": "N3"})
+	guest.expect("+msg", map[string]string{"N": "Bella Goth", "F": "EP3", "T": "come over"})
+
+	host.send("chal", map[string]string{"HOST": "1", "KIND": "0", "PERS": "Mortimer"})
+	guest.send("chal", map[string]string{"PERS": "Bella Goth"})
+	// Loopback peers are not Internet addresses, so auto mode falls back to plain ProtoMangle.
+	got := host.expect("+ses", map[string]string{"SELF": "Bella Goth", "HOST": "Bella Goth", "OPPO": "Mortimer"})
+	require.Equal(t, "127.0.0.3", got["ADDR"])
+	require.Equal(t, "127.0.0.3", got["FROM"])
+	require.Equal(t, "Pleasantview", got["ROOM"])
+	other := guest.expect("+ses", map[string]string{"SELF": "Mortimer", "HOST": "Bella Goth", "OPPO": "Bella Goth"})
+	require.Equal(t, "127.0.0.2", other["FROM"])
+	require.Equal(t, got["SEED"], other["SEED"])
+
+	probe(t, d, "127.0.0.2", "Bella Goth")
+	probe(t, d, "127.0.0.3", "Bella Goth")
+	require.Equal(t, "status=success\npeerIP=127.0.0.3\npeerPort=3658\n", lookup(d, "127.0.0.2", "Bella Goth"))
+
+	guest.send("move", map[string]string{"NAME": "Strangetown"})
+	host.expect("+usr", map[string]string{"T": "1"})
+	host.expect("+msg", map[string]string{"N": "Mortimer", "F": "C"})
+}
+
+func TestForcedRelayRoutesTheFallback(t *testing.T) {
+	addr, d := startLobby(t, "always")
+	host, guest := dialFrom(t, addr, "127.0.0.2"), dialFrom(t, addr, "127.0.0.3")
+	signIn(t, host, "relay-host", "Nina")
+	signIn(t, guest, "relay-guest", "Dina")
+	for _, c := range []testClient{host, guest} {
+		c.send("move", map[string]string{"NAME": "Strangetown"})
+		c.expect("move", map[string]string{"NAME": "Strangetown"})
+	}
+	guest.send("chal", map[string]string{"PERS": "Nina"})
+	host.send("chal", map[string]string{"HOST": "1", "KIND": "0", "PERS": "Dina"})
+	// The direct attempt goes to this server, so the client falls back to ProtoMangle.
+	host.expect("+ses", map[string]string{"SELF": "Nina", "ADDR": "127.0.0.1"})
+	guest.expect("+ses", map[string]string{"SELF": "Dina", "FROM": "127.0.0.1"})
+	probe(t, d, "127.0.0.2", "nina")
+	probe(t, d, "127.0.0.3", "nina")
+	require.Equal(t, "status=success\npeerIP=127.0.0.1\npeerPort=10901\n", lookup(d, "127.0.0.3", "nina"),
+		"the demangler did not send the guest to the relay")
+}
+
+func TestRelayForwardsGameAndVoiceByAddress(t *testing.T) {
+	open := func(ip string) *net.UDPConn {
+		s, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.MustParseAddrPort(ip+":0")))
+		require.NoError(t, err)
+		t.Cleanup(func() { s.Close() })
+		return s
+	}
+	addr := func(s *net.UDPConn) netip.AddrPort { return s.LocalAddr().(*net.UDPAddr).AddrPort() }
+	gameSocket, voiceSocket := open("127.0.0.1"), open("127.0.0.1")
+	r := newRelay("always", addr(gameSocket), gameSocket, voiceSocket)
+	host, guest := open("127.0.0.2"), open("127.0.0.3")
+	release, refused := r.admit(addr(host).Addr(), addr(guest).Addr())
+	require.NotNil(t, release)
+	require.False(t, refused)
+	// An idle reservation yields to a new pair; one carrying traffic does not.
+	other, _ := r.admit(addr(host).Addr(), netip.MustParseAddr("127.0.0.4"))
+	require.NotNil(t, other, "an idle reservation kept its address")
+	other()
+	release, _ = r.admit(addr(host).Addr(), addr(guest).Addr())
+	require.NotNil(t, release)
+	receive := func(to, from *net.UDPConn, want string) {
+		t.Helper()
+		to.SetReadDeadline(time.Now().Add(time.Second))
+		buf := make([]byte, 32)
+		n, sender, err := to.ReadFromUDPAddrPort(buf)
+		require.NoError(t, err, "expected %q", want)
+		require.Equal(t, addr(from), sender)
+		require.Equal(t, want, string(buf[:n]))
+	}
+	r.forward(false, addr(host), []byte("host hello"))
+	r.forward(false, addr(guest), []byte("guest hello"))
+	receive(host, gameSocket, "guest hello")
+	r.forward(false, netip.AddrPortFrom(addr(host).Addr(), addr(host).Port()+1), []byte("wrong port"))
+	r.forward(false, addr(host), []byte("sim data"))
+	receive(guest, gameSocket, "sim data")
+	r.forward(true, addr(guest), []byte("voice open"))
+	r.forward(true, addr(host), []byte("voice"))
+	receive(guest, voiceSocket, "voice")
+	_, refused = r.admit(addr(host).Addr(), netip.MustParseAddr("127.0.0.4"))
+	require.True(t, refused, "an active pair gave up its address")
+	release()
+	require.Empty(t, r.pairs, "pair remained after release")
+	_, refused = newRelay("off", addr(gameSocket), gameSocket, voiceSocket).admit(addr(host).Addr(), addr(guest).Addr())
+	require.False(t, refused)
+	auto, _ := newRelay("auto", addr(gameSocket), gameSocket, voiceSocket).admit(addr(host).Addr(), addr(guest).Addr())
+	require.Nil(t, auto, "auto relayed loopback peers")
+}

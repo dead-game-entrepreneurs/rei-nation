@@ -2,10 +2,10 @@
 
 Rei Nation revives EA Nation's Aries and FESL online services for unmodified
 game clients (PS2 titles so far): NASCAR Thunder 2004 (`nascar04`), GoldenEye:
-Rogue Agent (`gera`) and TimeSplitters: Future Perfect (`tsfp`). One process
-runs every selected title; each title is an adapter that composes shared
-services (the ProtoMangle demangler, Messenger presence) and shares one account
-per player. Read the [README](README.md) and [architecture](docs/architecture.md)
+Rogue Agent (`gera`), TimeSplitters: Future Perfect (`tsfp`) and The Sims
+Bustin' Out (`tsbo`). One process runs every selected title; each title is an
+adapter that composes shared services (the ProtoMangle demangler, Messenger
+presence) and shares one account per player. Read the [README](README.md) and [architecture](docs/architecture.md)
 first, then the [service pages](docs/services/README.md), [ports](docs/ports.md)
 and the title's notes under `docs/games/<key>/` before changing wire behavior.
 

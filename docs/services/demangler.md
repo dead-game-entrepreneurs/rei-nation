@@ -14,6 +14,7 @@ clients hardcode port 3658 and several titles can be enabled together.
 | `demangler.Options` | `PublicIP` (the probe target it advertises), `Log`, and the bound `TCP` listener and `UDP` socket; a nil listener leaves that half unserved, as in tests |
 | `demangler.New(Options) *Service` | Builds the service |
 | `(*Service).Admit(id, host, guest, expires) (release, ok)` | Lets two addresses look each other up under a session ID |
+| `(*Service).AdmitVia(id, host, guest, expires, via) (release, ok)` | `Admit` for a relayed pair: `success` carries `via` (the title's relay) instead of the other peer |
 | `(*Service).HandleOther(func(from, data)) bool` | Claims port 3658's non-probe UDP; the first claim wins |
 | `(*Service).Conn() *net.UDPConn` | The UDP socket, for a title that must answer from port 3658 |
 | `(*Service).Runners()` | The HTTP and UDP loops `internal/server` runs |
@@ -28,13 +29,18 @@ clients hardcode port 3658 and several titles can be enabled together.
   `Runners` beside the titles', and hands it to those titles in
   `title.Env.Demangler`. No other code binds the port.
 - Titles depend on it through small interfaces they declare themselves:
-  GoldenEye's `voiceDemangler` (only `Admit`) and NASCAR 04's `raceDemangler`
-  (`Admit`, `HandleOther`, `Conn`).
+  GoldenEye's `voiceDemangler` (only `Admit`), NASCAR 04's `raceDemangler`
+  (`Admit`, `HandleOther`, `Conn`) and Bustin' Out's `sessionDemangler`
+  (`Admit`, `AdmitVia`).
 - A title calls `Admit(sessionID, hostIP, guestIP, expires)` for each pair it
   introduces and calls the returned function when the pair ends.
 - Session IDs are scoped by address: a lookup must come from one of the
   admitted IPs, and a new pair replaces an older one with the same ID only when
   they share an address. Titles therefore pick IDs without coordinating.
+- `AdmitVia` keeps the probe exchange unchanged, so both consoles still open
+  their NAT mappings from the game port, then answers each with the relay
+  endpoint. The relay is the title's; the demangler only names it. A pair
+  admitted with a different `via` (or none) counts as a different pair.
 - Admitting the exact same pair again, such as two personas sharing two
   GoldenEye rooms, shares one session until every admission releases it.
 - `Admit` reports false when the session limit refuses a pair, and the title
@@ -54,7 +60,7 @@ and record which titles send it here.
 
 | Version | Titles | Evidence |
 | --- | --- | --- |
-| `1.0` | NASCAR 04 (`SLUS-20824`), GoldenEye: Rogue Agent (`SLUS-21064`) | Static: request strings in each disc's `DRTYSCKF.IRX`. Synthetic: the demangler tests and the NASCAR integration test. Not yet seen live. |
+| `1.0` | NASCAR 04 (`SLUS-20824`), GoldenEye: Rogue Agent (`SLUS-21064`), The Sims Bustin' Out (`SLUS-20842`) | Static: request strings in each disc's `DRTYSCKF.IRX` (Bustin' Out's sits in `MODULES.DAT`). Synthetic: the demangler tests, the NASCAR integration test and the Bustin' Out handoff tests. Not yet seen live. |
 
 ## Titles
 
@@ -62,6 +68,7 @@ and record which titles send it here.
 | --- | --- | --- |
 | NASCAR 04 | Host persona name | Admitted per race. The race path does not use the demangler; see the [NASCAR notes](../games/nascar04/online-map.md). |
 | GoldenEye: Rogue Agent | `<smaller persona ID>gera<larger persona ID>` | Voice chat, local port 6000, feature `gera-ps2-2004`. See the [GoldenEye notes](../games/gera/online-map.md#voice-chat). |
+| The Sims Bustin' Out | Host persona name (the client copies `HOST` from `+ses`) | Fallback after a 10-second direct attempt, local port 3658, feature `SIMSBUSTINOUT-PS2-2004`; relayed pairs use `AdmitVia`. See the [Bustin' Out notes](../games/tsbo/online-map.md#peer-path). |
 
 A lookup with no matching session logs `demangler lookup missed` with the
 session ID the client sent, so a live test can confirm a title's derivation.

@@ -58,6 +58,12 @@ NASCAR 04 race traffic uses the server's fixed-port relay (UDP 3658, 3659 and
 take one endpoint per attempt and have no automatic relay retry, which is why
 `always` exists for Internet play; see each title's notes.
 
+The Sims Bustin' Out tries a direct link for 10 seconds and then asks the
+demangler. Under `auto` that second answer points at the relay on UDP 10901
+(voice on UDP 6000) for consoles on distinct public addresses. `always` also
+makes the direct attempt fail, and `off` returns the peers' probed endpoints
+instead. See the [Bustin' Out notes](games/tsbo/online-map.md#relay-assessment).
+
 ### TSFP relay
 
 TSFP relay members are pinned to the UDP address seen during matchmaking, so

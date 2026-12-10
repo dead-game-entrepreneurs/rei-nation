@@ -58,7 +58,9 @@ type slot struct {
 }
 
 type session struct {
-	ip      [2]netip.Addr
+	ip [2]netip.Addr
+	// via, when set, is the relay endpoint both peers receive instead of each other.
+	via     netip.AddrPort
 	expires time.Time
 	clients [2]peer
 	refs    int // admissions of this exact pair still holding it
@@ -96,8 +98,14 @@ func New(o Options) *Service {
 // again is shared until every admission releases it; a different pair with the
 // same id and either address replaces it. Callers log, outside their own locks.
 func (d *Service) Admit(id string, host, guest netip.Addr, expires time.Time) (func(), bool) {
+	return d.AdmitVia(id, host, guest, expires, netip.AddrPort{})
+}
+
+// AdmitVia is Admit for a pair that meets through a title's relay: once both
+// have probed, each peer is told to connect to via instead of to the other.
+func (d *Service) AdmitVia(id string, host, guest netip.Addr, expires time.Time, via netip.AddrPort) (func(), bool) {
 	id = strings.ToLower(id)
-	s := &session{ip: [2]netip.Addr{host, guest}, expires: expires, refs: 1}
+	s := &session{ip: [2]netip.Addr{host, guest}, via: via, expires: expires, refs: 1}
 	for i := range s.clients {
 		s.clients[i].tag = newTag()
 	}
@@ -183,7 +191,7 @@ func (d *Service) forget(s *session) {
 }
 
 func (s *session) samePair(other *session) bool {
-	return s.ip == other.ip || s.ip == [2]netip.Addr{other.ip[1], other.ip[0]}
+	return s.via == other.via && (s.ip == other.ip || s.ip == [2]netip.Addr{other.ip[1], other.ip[0]})
 }
 
 func (s *session) shares(other *session) bool {

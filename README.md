@@ -40,12 +40,13 @@ new server.
 | NASCAR Thunder 2004 | PS2 (`SLUS-20824`) | `nascar04` | Aries | Lobby, challenges, races, rankings and Messenger tested with two PCSX2 clients on a LAN ([notes](docs/games/nascar04/online-map.md)) |
 | GoldenEye: Rogue Agent | PS2 (`SLUS-21064`) | `gera` | FESL | Sign-in, Messenger and a full LAN match played on PCSX2; Internet play and voice untested ([notes](docs/games/gera/online-map.md), [Internet play](docs/games/gera/internet-play.md)) |
 | TimeSplitters: Future Perfect | PS2 (`SLUS-21148`) | `tsfp` | FESL | Sign-in tested on a stock PS2; matchmaking, Messenger and map sharing covered by automated tests ([notes](docs/games/tsfp/online-map.md)) |
+| The Sims Bustin' Out | PS2 (`SLUS-20842`) | `tsbo` | Aries | Online Weekend lobbies, chat, invites, ProtoMangle fallback and relay covered by automated tests; not yet played ([notes](docs/games/tsbo/online-map.md)) |
 
 [Adding a game](docs/architecture.md#adding-a-title) covers bringing another
 title, from any platform, onto the server.
 
 NASCAR 04 and TSFP are enabled by default; set `REI_NATION_GAMES` to a
-comma-separated list of keys (for example `nascar04,gera,tsfp`) to choose.
+comma-separated list of keys (for example `nascar04,gera,tsfp,tsbo`) to choose.
 
 ## Running a server
 
@@ -76,6 +77,7 @@ Point these names at `REI_NATION_PUBLIC_IP` for every enabled game:
 | `nascar04` | `ps2nascar04.ea.com` |
 | `gera` | `gera.en_US.fesl.ea.com`, `gera.fesl.ea.com`, and `demangler.ea.com` for voice chat |
 | `tsfp` | `tsfp.fesl.ea.com` |
+| `tsbo` | `ps2sims04.ea.com`, and `demangler.ea.com` for the fallback when a direct visit fails |
 
 `configs/` has [revive-dns](configs/nascar04.dns.yaml) examples for each game;
 with dnsmasq, one line per name does it (`address=/ps2nascar04.ea.com/192.0.2.10`).
@@ -93,7 +95,8 @@ how to tell each port's traffic apart):
 | `nascar04` | 10600 (lobby), 5000 (Messenger) | 3659, 9999 (race relay) |
 | `gera` | 18040 (FESL), 18041 (Theater), 18042 (Messenger); 18043 for relay nodes, from their addresses only | 18041 |
 | `tsfp` | 18070 (FESL), 18071 (Theater), 18072 (Messenger); 18073 for the remote relay, from its address only | 18071; relay 20000-20255 on its own address |
-| shared | 3658 ([demangler](docs/services/demangler.md)), when `nascar04` or `gera` is enabled | 3658 (demangler, and NASCAR guests' race traffic) |
+| `tsbo` | 11100 (directory and lobby) | 10901 (relay), 6000 (relayed voice) |
+| shared | 3658 ([demangler](docs/services/demangler.md)), when `nascar04`, `gera` or `tsbo` is enabled | 3658 (demangler, and NASCAR guests' race traffic) |
 
 PostgreSQL and `/healthz` stay on loopback (ports 55434 and 8086).
 
@@ -104,7 +107,9 @@ through a relay after a direct failure, so the server picks the route before
 handing peers to each other. `REI_NATION_RELAY` chooses it: `auto` (default)
 relays peers on distinct public addresses once the host's mapping is verified,
 `always` relays whenever the peers' addresses differ (for Internet play), and
-`off` keeps play direct. GoldenEye and TSFP can also use relay nodes on other
+`off` keeps play direct. The Sims Bustin' Out is the exception: it retries
+through the demangler after a failed direct link, so `auto` sends only that
+retry through the relay. GoldenEye and TSFP can also use relay nodes on other
 hosts ([relays](docs/deployment.md#relays)).
 
 ## Accounts, data and logs
@@ -167,7 +172,7 @@ distributed.
 - [mrsavage0789](https://github.com/mrsavage0789) led the original local PS2 revival and NASCAR Thunder 2004 client research that made this port possible.
 - [a-blondel and the EA Nation Server contributors](https://github.com/a-blondel/ea-nation-server) provided the GPLv3 Aries server implementation and codec reference. The Go SSC2 decoder adapts the upstream `CryptSSC2` and `LobbyTagField` code and uses a public upstream test vector.
 - [mohh-master-server contributors](https://github.com/a-blondel/mohh-master-server) developed the predecessor to EA Nation Server.
-- [riperiperi and Breakin-In contributors](https://github.com/riperiperi/Breakin-In) published the Apache-2.0 server for The Sims: Bustin' Out (PS2). Rei Nation's initial Go adapter targets NASCAR Thunder 2004.
+- [riperiperi and Breakin-In contributors](https://github.com/riperiperi/Breakin-In) published the Apache-2.0 server for The Sims: Bustin' Out (PS2). Rei Nation's `tsbo` adapter follows its lobby field choices.
 - [Quetzal contributors](https://github.com/dead-game-entrepreneurs/quetzal) provided the reference for the Docker and DNS setup.
 
 ## License

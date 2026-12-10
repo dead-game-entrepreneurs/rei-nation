@@ -1,0 +1,96 @@
+# The Sims Bustin' Out online protocol
+
+The addresses below refer to the US PS2 executable `SLUS_208.42`
+(`SLUS-20842`, `VER=1.00`). The lobby field choices come from
+[Breakin-In](https://github.com/riperiperi/Breakin-In), the Apache-2.0 server
+FreeSO ran for this mode. The peer path was read from the executable in Ghidra.
+No Rei Nation build of this title has been played on PCSX2 or a console yet.
+
+| Stage | Flow |
+| --- | --- |
+| Startup | The client checks DNAS separately, resolves `ps2sims04.ea.com` and sends `@dir` to TCP 11100. Rei Nation names the same port in the reply, so directory and lobby share one listener. |
+| Login | `skey`, `auth`, `acct` for a new account, `cper`/`dper`, then `pers`. Accounts and personas are the shared Rei Nation ones. |
+| Lobbies | After `auth` the server lists five permanent neighbourhood rooms (`+rom`). `move NAME=<room>` joins one: `move`, `+who` for the local Sim, `+usr` rows for everyone in the room including the joiner, and `+pop` to every signed-in player. |
+| Chat | `mesg` without `PRIV` goes to the room as `+msg N= T=`. With `PRIV`, it goes to that persona; `ATTR=N<x>` arrives as `F=EP<x>`. |
+| Invite | Each side sends `chal PERS=<other>`; the inviter adds `HOST=1 KIND=0`. When both name each other, `+ses` goes to both. `PERS=*` withdraws. |
+| Visit | The game links the two consoles with DirtySock CommSRP on UDP 3658; see [peer path](#peer-path). |
+
+## Status
+
+| Feature | Status |
+| --- | --- |
+| Directory, accounts, personas, lobbies, chat, invites and `+ses` | 🧪 synthetic tests (`internal/games/tsbo`) |
+| ProtoMangle fallback and relay routing | 🧪 synthetic tests, client path read in Ghidra |
+| Relay forwarding on UDP 10901 and 6000 | 🧪 synthetic tests |
+| PCSX2 or console play | Not yet tested |
+| Room creation (`room`) | Unanswered, as in Breakin-In |
+
+## Lobby fields
+
+The client's lobby library is the same EA Aries library NASCAR 04 links, so it
+reads `+ses` with the same keys: `NAME SELF HOST OPPO P1–P4 AUTH ADDR FROM SEED
+WHEN` and an optional `SESS` (decoder at `0x3850a0`). Rei Nation sends those
+keys plus Breakin-In's `IDENT ROOM COUNT USERFLAGS SYSFLAGS KIND OPID`, with
+`OPPO` and `OPID` naming the other Sim. `WHEN` uses Breakin-In's
+`YYYY.M.D HH:MM:SS` format.
+
+Breakin-In's history notes that the client accepts names with spaces
+unquoted, so `PERSONAS` and `+usr` carry them as typed. Breakin-In leaves
+`addr`, `chal`, `mesg` and unknown commands unanswered and Rei Nation does
+the same. It keeps a private `addr` value so two Sims behind one public address
+can be handed each other's LAN address.
+
+## Peer path
+
+The game's `+ses` handler at `0x263ae8` reads `SELF`, `HOST`, `OPPO`, `ADDR`
+and `FROM`. When `HOST` equals `SELF` the console hosts and takes `ADDR`;
+otherwise it takes `FROM`. Both are set to the other console's address. The
+handler then copies `HOST` into the ProtoMangle session name (`0x268060`).
+
+1. **Direct.** The host listens on CommSRP `:3658` (`0x2682e0`, "Listening");
+   the guest connects to `<FROM>:3658` (`0x268af8`). Each sets a 10-second timer.
+2. **ProtoMangle.** If no link exists when the timer fires, the session loop at
+   `0x267720` creates ProtoMangle for `demangler.ea.com`, port 3658, feature
+   `SIMSBUSTINOUT-PS2-2004`, and connects with the host persona as
+   `sessionID`. The disc's `DRTYSCKF.IRX` sends ProtoMangle 1.0 requests,
+   including `/connectionStatus`. The overall deadline is 150 seconds.
+3. **Link.** On `status=success` the host listens and the guest connects to
+   `peerIP:3658:peerPort` (format `%s:%d:%d` at `0x3d8860`), so game traffic
+   leaves each console's local port 3658 for whatever endpoint the demangler
+   returned. There is no third attempt.
+
+With a headset, the session loop asks CommSRP for the peer IP (`peip`) and starts
+voice on UDP 6000 to that address (`0x38b8c0(ip, 6000, 6000)`).
+
+## Relay assessment
+
+The client retries once after a direct failure, through the demangler, so
+adaptive relay is possible. Rei Nation decides at `chal` (in
+[`lobby.go`](../../../internal/games/tsbo/lobby.go)) and admits the pair to the
+shared demangler under the host persona:
+
+| `REI_NATION_RELAY` | `+ses` address (10 s direct attempt) | Demangler `success` |
+| --- | --- | --- |
+| `auto` | the other console | the relay, UDP 10901, when both lobby connections come from distinct public IPv4 addresses and the relay has room; otherwise the other console's probed endpoint |
+| `always` | this server, so the direct attempt fails | the relay whenever the two addresses differ |
+| `off` | the other console | the other console's probed endpoint (hole punching) |
+
+The relay uses the demangler's `AdmitVia` option, which tells both consoles to
+connect to the relay instead of to each other once both have probed. It then
+forwards by source address on UDP 10901 (game) and UDP 6000 (voice, since
+`peip` returns the relay address). One public address belongs to one relay pair
+at a time. A console that starts a new session releases its old pair, and an
+idle pair yields its address after a minute. Holds end 5 minutes after `+ses`
+without traffic, 10 minutes after the last datagram, or after 6 hours.
+
+Under `always`, the guest's direct attempt reaches this server's UDP 3658. If
+NASCAR 04 is enabled, its race relay receives those datagrams and drops them,
+because the address is not in a NASCAR pair.
+
+Inferred, not observed: that CommSRP in listen mode sends to the address it was
+given, so the relay learns the host's endpoint (ProtoMangle hole punching
+depends on the same behavior), and that voice leaves from local port 6000.
+
+Verified routes: none on PCSX2 or hardware yet. Synthetic: the direct handoff
+and the ProtoMangle answer in `auto` for loopback peers, the relay answer under
+`always`, and game and voice forwarding.

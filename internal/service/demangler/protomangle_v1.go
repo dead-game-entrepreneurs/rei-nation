@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// serveV1 answers ProtoMangle 1.0, the DirtySock revision NASCAR 04 and
-// GoldenEye ship. The wire format is described in docs/services/demangler.md.
+// serveV1 answers ProtoMangle 1.0, the DirtySock revision NASCAR 04,
+// GoldenEye and The Sims Bustin' Out ship. The wire format is described in docs/services/demangler.md.
 func (d *Service) serveV1(r *http.Request, source netip.Addr) (string, bool) {
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/getPeerAddress":
@@ -81,7 +81,9 @@ func (d *Service) lookup(id string, source netip.Addr, local netip.AddrPort) (st
 	me, other := s.clients[i], s.clients[1-i]
 	if now.Sub(me.seen) < time.Minute && now.Sub(other.seen) < time.Minute {
 		addr := other.observed
-		if s.ip[0] == s.ip[1] && other.local.Addr().IsPrivate() {
+		if s.via.IsValid() {
+			addr = s.via
+		} else if s.ip[0] == s.ip[1] && other.local.Addr().IsPrivate() {
 			addr = other.local
 		}
 		return fmt.Sprintf("status=success\npeerIP=%s\npeerPort=%d\n", addr.Addr(), addr.Port()), true
