@@ -47,14 +47,23 @@ docker build -t "$candidate" "$release"
 # Migrations run at startup and an older image cannot undo them, so dump the database with the
 # deployed compose.yaml first. Only a first deployment (no release and no volume) has nothing to dump.
 predeploy=
+# Each step is chained: set -e does not apply inside `if ! dump`.
+dump() {
+  compose up -d --no-build --wait --wait-timeout 90 postgres &&
+    install -d -m 0700 "$root/backups" "$partial" &&
+    (umask 077 && compose exec -T postgres pg_dump -U eanation -d eanation -Fc < /dev/null > "$partial/eanation.dump") &&
+    compose exec -T postgres pg_restore --list < "$partial/eanation.dump" > /dev/null
+}
 if [[ -L $root/current ]] || docker volume inspect rei-nation_postgres >/dev/null 2>&1; then
-  compose up -d --no-build --wait --wait-timeout 90 postgres
-  install -d -m 0700 "$root/backups"
   predeploy="$root/backups/pre-deploy-$(date -u +%Y%m%dT%H%M%SZ)-${revision:0:12}"
   partial="$predeploy.partial"
-  install -d -m 0700 "$partial"
-  (umask 077 && compose exec -T postgres pg_dump -U eanation -d eanation -Fc < /dev/null > "$partial/eanation.dump")
-  compose exec -T postgres pg_restore --list < "$partial/eanation.dump" > /dev/null
+  # Stop the server first so no write lands after the dump; it is restarted below anyway.
+  compose stop rei-nation
+  if ! dump; then
+    echo "Pre-deploy backup failed; restarting the deployed release" >&2
+    compose up -d --no-build --wait --wait-timeout 90 rei-nation || true
+    exit 1
+  fi
   mv -- "$partial" "$predeploy"
   partial=
   echo "Pre-deploy backup: $predeploy/eanation.dump"
@@ -70,13 +79,16 @@ install -m 0644 "$release/compose.yaml" "$root/compose.yaml"
 if ! compose up -d --no-build --wait --wait-timeout 90; then
   echo "Deployment of $revision failed; restoring the previous release" >&2
   install -m 0644 "$compose_backup" "$root/compose.yaml"
+  recovered=
   if docker image inspect rei-nation:rollback >/dev/null 2>&1; then
     docker tag rei-nation:rollback rei-nation:production
-    if ! compose up -d --no-build --wait --wait-timeout 90; then
-      echo "Rollback did not become healthy; if a migration ran, restore ${predeploy:-the pre-deploy dump}/eanation.dump" >&2
-      if [[ -n $predeploy ]]; then
-        printf '%s/eanation.dump (deploying %s)\n' "$predeploy" "$revision" > "$root/recovery-required"
-      fi
+    compose up -d --no-build --wait --wait-timeout 90 && recovered=1
+  fi
+  # No healthy rollback (or none to start) may leave a migrated database: block deploys.
+  if [[ -z $recovered ]]; then
+    echo "Rollback unavailable or unhealthy; if a migration ran, restore ${predeploy:-the pre-deploy dump}/eanation.dump" >&2
+    if [[ -n $predeploy ]]; then
+      printf '%s/eanation.dump (deploying %s)\n' "$predeploy" "$revision" > "$root/recovery-required"
     fi
   fi
   exit 1

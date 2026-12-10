@@ -220,12 +220,13 @@ docker compose exec -T postgres pg_dump -U eanation -Fc eanation > rei-nation-ba
 The RackNerd deployment backs up PostgreSQL the same way Tubisoft does:
 
 - **Before every deployment**, [`deploy/racknerd-deploy.sh`](deploy/racknerd-deploy.sh)
-  (installed as `/usr/local/sbin/rei-nation-deploy`) dumps the database with
-  the still-deployed `compose.yaml` into
+  (installed as `/usr/local/sbin/rei-nation-deploy`) stops the server, so no
+  write lands after the dump, and dumps the database with the still-deployed
+  `compose.yaml` into
   `~/rei-nation/backups/pre-deploy-<UTC time>-<revision>/eanation.dump`,
   checks the archive is readable, and prints the path. It keeps the ten newest
-  after a successful deployment. If a failed deployment's rollback does not
-  become healthy, it writes `~/rei-nation/recovery-required` naming the dump
+  after a successful deployment; a failed dump restarts the deployed release. If
+  a failed deployment has no healthy rollback, it writes `~/rei-nation/recovery-required` naming the dump
   and refuses further deployments until an operator removes it.
 - **Daily**, [`deploy/racknerd-backup.sh`](deploy/racknerd-backup.sh)
   (installed as `~/rei-nation/bin/backup`, run at 03:37 UTC by
@@ -238,17 +239,22 @@ restore after a failed migration, use the pre-deploy dump the failed
 deployment printed (a daily dump may postdate the migration):
 
 ```sh
-cd ~/rei-nation
-dump=backups/pre-deploy-<UTC time>-<revision>/eanation.dump
-exec 9>deploy.lock && flock 9    # no deployment meanwhile
-docker compose --env-file .env stop rei-nation
-docker compose --env-file .env exec -T postgres pg_restore --list < "$dump" > /dev/null
-docker compose --env-file .env exec -T postgres dropdb -U eanation --if-exists eanation < /dev/null
-docker compose --env-file .env exec -T postgres createdb -U eanation eanation < /dev/null
-docker compose --env-file .env exec -T postgres pg_restore -U eanation -d eanation --no-owner \
+dump=backups/pre-deploy-<UTC time>-<revision>/eanation.dump  # from the deploy's output
+cd ~/rei-nation && bash -euo pipefail -s "$dump" <<'RESTORE'
+# A child shell: the lock and any failure end with it.
+dump=$1
+exec 9>deploy.lock && flock 9    # no deployment can start meanwhile
+compose() { docker compose --env-file .env "$@"; }
+compose exec -T postgres pg_restore --list < "$dump" > /dev/null   # check before dropping
+compose stop rei-nation < /dev/null
+# exec reads stdin, which here is this script: give each exec its own input.
+compose exec -T postgres dropdb -U eanation --if-exists eanation < /dev/null
+compose exec -T postgres createdb -U eanation eanation < /dev/null
+compose exec -T postgres pg_restore -U eanation -d eanation --no-owner \
   --exit-on-error --single-transaction < "$dump"
-REI_NATION_IMAGE=rei-nation:rollback docker compose --env-file .env up -d --no-build --wait rei-nation
-rm -f recovery-required
+REI_NATION_IMAGE=rei-nation:rollback compose up -d --no-build --wait --wait-timeout 90 rei-nation
+rm -f recovery-required          # allow deployments again, only once healthy
+RESTORE
 ```
 
 Start the release that matches the dump (`rei-nation:rollback` is the image
