@@ -466,8 +466,15 @@ func (m *messenger) presence(viewer *buddyClient, name string) {
 	fields := map[string]string{"USER": name, "SHOW": "DISC", "TITL": ""}
 	status := m.status(name)
 	if _, buddy := viewer.buddies[name]; status == nil && buddy {
+		// Without PROD the buddy menu (0x282c50) offers no Challenge to a
+		// player in another title; see docs/services/presence.md.
 		if s, ok := m.lobby.opts.Presence.Elsewhere(gameKey, name); ok {
-			status = s.Fields
+			status = map[string]string{"SHOW": "CHAT"}
+			for _, key := range []string{"SHOW", "TITL"} {
+				if value, ok := s.Fields[key]; ok {
+					status[key] = value
+				}
+			}
 		}
 	}
 	for _, key := range []string{"SHOW", "TITL", "PROD"} {

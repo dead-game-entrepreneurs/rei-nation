@@ -1,6 +1,5 @@
-// Package presence is the Messenger presence directory shared by every title.
-// Each title publishes a persona's status in that title; the others show it to
-// friends who play elsewhere. See docs/services/presence.md.
+// Package presence is the Messenger presence directory every title shares;
+// see docs/services/presence.md.
 package presence
 
 import (
@@ -9,8 +8,11 @@ import (
 	"sync"
 )
 
-// Status is a persona's Messenger presence in one title. Fields holds the EA
-// Messenger presence keys (SHOW, STAT, PROD, TITL and so on) as published.
+// Keys are the EA Messenger presence fields shared between titles. Session
+// fields (ATTR, SESS, TIID, EXTR) describe one title's games and stay local.
+var Keys = []string{"SHOW", "STAT", "PROD", "TITL"}
+
+// Status is a persona's Messenger presence in one title, limited to Keys.
 type Status struct {
 	Title   string
 	Persona string
@@ -31,14 +33,22 @@ func New() *Hub {
 	return &Hub{statuses: make(map[string]map[string]Status), watchers: make(map[*watcher]struct{})}
 }
 
-// Set publishes persona's status in title; nil fields mark it offline there.
-// Watchers in other titles are told the persona changed. Set never calls out,
-// so callers may hold their own locks.
+// Set publishes persona's status in title, nil when it went offline there.
+// It never calls out, so callers may hold their own locks.
 func (h *Hub) Set(title, persona string, fields map[string]string) {
 	if h == nil || persona == "" {
 		return
 	}
 	key := strings.ToLower(persona)
+	if fields != nil {
+		shared := make(map[string]string, len(Keys))
+		for _, k := range Keys {
+			if v, ok := fields[k]; ok {
+				shared[k] = v
+			}
+		}
+		fields = shared
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	byTitle := h.statuses[key]
@@ -57,7 +67,7 @@ func (h *Hub) Set(title, persona string, fields map[string]string) {
 			h.statuses[key] = byTitle
 		}
 		h.seq++
-		byTitle[title] = Status{Title: title, Persona: persona, Fields: maps.Clone(fields), seq: h.seq}
+		byTitle[title] = Status{Title: title, Persona: persona, Fields: fields, seq: h.seq}
 	}
 	for w := range h.watchers {
 		if w.title != title {
@@ -87,9 +97,8 @@ func (h *Hub) Elsewhere(title, persona string) (Status, bool) {
 	return best, true
 }
 
-// Watch calls changed, on its own goroutine and in order, with each persona
-// whose status another title publishes. Repeated changes to a persona that is
-// still queued are coalesced. stop ends the watch and waits for a running call.
+// Watch calls changed on its own goroutine, in order and coalesced, for each
+// persona another title publishes. stop waits for a running call.
 func (h *Hub) Watch(title string, changed func(persona string)) (stop func()) {
 	if h == nil {
 		return func() {}

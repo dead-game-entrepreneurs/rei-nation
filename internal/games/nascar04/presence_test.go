@@ -88,7 +88,8 @@ func TestMessengerSharesFriendsAndPresence(t *testing.T) {
 	m.expect("PGET", map[string]string{"USER": stranger, "SHOW": "DISC"})
 
 	hub.Set("gera", friend, map[string]string{"SHOW": "CHAT", "PROD": "GoldenEye", "TITL": "GERA"})
-	m.expect("PGET", map[string]string{"USER": friend, "SHOW": "CHAT", "PROD": "GoldenEye", "TITL": "GERA"})
+	online := m.expect("PGET", map[string]string{"USER": friend, "SHOW": "CHAT", "TITL": "GERA"})
+	require.NotContains(t, online.Fields(), "PROD", "another title's product would offer Challenge")
 	hub.Set("tsfp", stranger, map[string]string{"SHOW": "CHAT", "PROD": "TimeSplitters"})
 	m.expect("PGET", map[string]string{"USER": stranger, "SHOW": "DISC"})
 	hub.Set("gera", friend, nil)

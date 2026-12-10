@@ -84,7 +84,7 @@ func TestWatchNeverRunsInsideSet(t *testing.T) {
 	case persona := <-got:
 		require.Equal(t, "Bond", persona)
 	case <-time.After(time.Second):
-		t.Fatal("watcher was not called")
+		require.FailNow(t, "watcher was not called")
 	}
 }
 
@@ -93,5 +93,14 @@ func TestNilHubKeepsPresenceLocal(t *testing.T) {
 	hub.Set("gera", "Bond", map[string]string{"SHOW": "CHAT"})
 	_, ok := hub.Elsewhere("tsfp", "Bond")
 	require.False(t, ok)
-	hub.Watch("gera", func(string) { t.Fatal("nil hub called a watcher") })()
+	hub.Watch("gera", func(string) { require.Fail(t, "nil hub called a watcher") })()
+}
+
+func TestSessionFieldsStayInTheirTitle(t *testing.T) {
+	hub := presence.New()
+	hub.Set("gera", "Bond", map[string]string{"SHOW": "CHAT", "STAT": "Lobby", "PROD": "GoldenEye", "TITL": "GERA",
+		"ATTR": "x", "SESS": "game-7", "TIID": "9", "EXTR": "join"})
+	got, ok := hub.Elsewhere("tsfp", "Bond")
+	require.True(t, ok)
+	require.Equal(t, map[string]string{"SHOW": "CHAT", "STAT": "Lobby", "PROD": "GoldenEye", "TITL": "GERA"}, got.Fields)
 }
