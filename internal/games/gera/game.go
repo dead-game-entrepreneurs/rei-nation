@@ -69,7 +69,7 @@ func Definition(relayControl bool) title.Definition {
 					s.relays = hub
 				}
 			}
-			s.messenger = &messenger{srv: s, sessions: make(map[*aries.Client]*presence)}
+			s.messenger = &messenger{srv: s, sessions: make(map[*aries.Client]*msgSession)}
 			s.theater = &theater{srv: s, sessions: make(map[*aries.Client]*theaterSession),
 				games: make(map[int]*hostedGame), connIP: make(map[*aries.Client]string),
 				observed: make(map[*aries.Client]addr)}
@@ -189,6 +189,14 @@ func (s *server) Services() []func(context.Context) error {
 	if ln := s.opts.AuxTCP[messengerPort]; ln != nil {
 		services = append(services, func(ctx context.Context) error {
 			return aries.ServeWithOptions(ctx, ln, s.messenger, aries.ServeOptions{IdleTimeout: messengerIdle, AuthTimeout: auxAuthTimeout})
+		})
+	}
+	if s.social != nil && s.opts.Presence != nil {
+		services = append(services, func(ctx context.Context) error {
+			stop := s.opts.Presence.Watch(gameKey, s.messenger.remotePresence)
+			<-ctx.Done()
+			stop()
+			return nil
 		})
 	}
 	if ln := s.opts.AuxTCP[theaterPort]; ln != nil {

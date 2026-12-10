@@ -92,6 +92,7 @@ func Definition(certFile, keyFile, relayAddress string, remote ...RemoteRelayCon
 			f.theater.log = log
 			f.messenger = newMessenger(keys, opts.Store)
 			f.messenger.log = log
+			f.messenger.hub = opts.Presence
 			f.content, _ = opts.Store.(storage.TSFPStore)
 			f.ranking, _ = opts.Store.(storage.TSFPRankStore)
 			return f
@@ -122,6 +123,14 @@ func (f *fesl) Services() []func(context.Context) error {
 				aries.Transport{InitialReadTimeout: 20 * time.Second})
 		},
 		func(ctx context.Context) error { return f.theater.sweep(ctx, f.opts.UDP[theaterPort]) },
+	}
+	if f.messenger.store != nil && f.messenger.hub != nil {
+		services = append(services, func(ctx context.Context) error {
+			stop := f.messenger.hub.Watch(gameKey, f.messenger.remotePresence)
+			<-ctx.Done()
+			stop()
+			return nil
+		})
 	}
 	if f.theater.relayHub != nil {
 		services = append(services, func(ctx context.Context) error {

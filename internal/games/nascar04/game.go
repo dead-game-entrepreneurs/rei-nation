@@ -61,6 +61,14 @@ func (l *lobby) Services() []func(context.Context) error {
 		services = append(services, func(ctx context.Context) error {
 			return aries.ServeWithHeartbeat(ctx, l.opts.AuxTCP[buddyPort], l.buddy, "PING")
 		}, l.buddy.monitorConnections)
+		if l.opts.Presence != nil {
+			services = append(services, func(ctx context.Context) error {
+				stop := l.opts.Presence.Watch(gameKey, l.buddy.remotePresence)
+				<-ctx.Done()
+				stop()
+				return nil
+			})
+		}
 	}
 	if l.relay != nil {
 		for _, port := range []uint16{hostPort, peerPort} {

@@ -1,0 +1,96 @@
+package nascar04
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net"
+	"net/netip"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/service/presence"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
+)
+
+// A buddy made in another title is on the NASCAR roster and shows that
+// title's presence; a persona that is not a buddy stays offline to NASCAR.
+func TestMessengerSharesFriendsAndPresence(t *testing.T) {
+	dsn := os.Getenv("REI_NATION_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set REI_NATION_TEST_DATABASE_URL (scripts/test-postgres)")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	db, err := storage.Open(ctx, dsn)
+	require.NoError(t, err)
+	defer db.Close()
+	suffix := testPersonaSuffix()
+	driver, friend, stranger := "N"+suffix, "G"+suffix, "S"+suffix
+	require.NoError(t, db.CreateAccount(ctx, storage.Account{Name: "other" + suffix, Hash: "x"}))
+	other, _, err := db.Account(ctx, "other"+suffix)
+	require.NoError(t, err)
+	require.NoError(t, db.CreatePersona(ctx, other.ID, friend))
+	require.NoError(t, db.CreatePersona(ctx, other.ID, stranger))
+
+	hub := presence.New()
+	lobbyLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	buddyLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	h := Definition().New(title.Env{PublicIP: netip.MustParseAddr("127.0.0.1"), Store: db, Presence: hub,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), AuxTCP: map[uint16]net.Listener{buddyPort: buddyLn}})
+	runners := append(h.Services(), func(ctx context.Context) error { return aries.Serve(ctx, lobbyLn, h) })
+	done := make(chan error, len(runners))
+	for _, run := range runners {
+		go func() { done <- run(ctx) }()
+	}
+	defer func() {
+		cancel()
+		for range runners {
+			<-done
+		}
+	}()
+
+	lobby := dial(t, lobbyLn.Addr().String())
+	lobby.send("acct", map[string]string{"NAME": driver, "PASS": testPassword})
+	lobby.expect("acct", nil)
+	lobby.send("auth", map[string]string{"NAME": driver, "PASS": testPassword})
+	lobby.expect("auth", map[string]string{"NAME": driver})
+	lobby.send("cper", map[string]string{"PERS": driver})
+	lobby.expect("cper", nil)
+	lobby.send("pers", map[string]string{"PERS": driver})
+	key := lobby.expect("pers", map[string]string{"PERS": driver}).Fields()["LKEY"]
+	require.Eventually(t, func() bool {
+		got, ok := hub.Elsewhere("gera", driver)
+		return ok && got.Title == gameKey
+	}, time.Second, 10*time.Millisecond, "a lobby sign-in is published")
+
+	// The friendship is made through GoldenEye's request and answer.
+	_, err = db.RequestFriend(ctx, friend, driver)
+	require.NoError(t, err)
+	_, err = db.AnswerFriend(ctx, driver, friend, true)
+	require.NoError(t, err)
+
+	m := dial(t, buddyLn.Addr().String())
+	m.send("AUTH", map[string]string{"LKEY": key[:48], "PROD": "TEST", "VERS": "1.0"})
+	m.expect("AUTH", map[string]string{"TITL": "TEST"})
+	m.send("RGET", map[string]string{"ID": "1", "LIST": "B"})
+	m.expect("RGET", map[string]string{"ID": "1", "SIZE": "1"})
+	m.expect("ROST", map[string]string{"USER": friend})
+	m.expect("PGET", map[string]string{"USER": friend, "SHOW": "DISC"})
+	m.send("PADD", map[string]string{"USER": stranger})
+	m.expect("PGET", map[string]string{"USER": stranger, "SHOW": "DISC"})
+
+	hub.Set("gera", friend, map[string]string{"SHOW": "CHAT", "PROD": "GoldenEye", "TITL": "GERA"})
+	m.expect("PGET", map[string]string{"USER": friend, "SHOW": "CHAT", "PROD": "GoldenEye", "TITL": "GERA"})
+	hub.Set("tsfp", stranger, map[string]string{"SHOW": "CHAT", "PROD": "TimeSplitters"})
+	m.expect("PGET", map[string]string{"USER": stranger, "SHOW": "DISC"})
+	hub.Set("gera", friend, nil)
+	m.expect("PGET", map[string]string{"USER": friend, "SHOW": "DISC"})
+}

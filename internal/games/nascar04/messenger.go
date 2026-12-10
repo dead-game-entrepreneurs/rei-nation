@@ -22,7 +22,10 @@ type buddyClient struct {
 	name, show     string
 	title, product string
 	watch          map[string]struct{}
-	inboxReady     bool
+	// buddies are the accepted friends this client was shown; only they see
+	// a presence published by another title.
+	buddies    map[string]struct{}
+	inboxReady bool
 }
 
 type messenger struct {
@@ -153,7 +156,7 @@ func (m *messenger) authenticate(conn *aries.Client, f map[string]string) {
 			title = messengerTitle
 		}
 		user = &buddyClient{conn: conn, name: owner.persona, owner: owner, show: "CHAT", title: title, product: product,
-			watch: make(map[string]struct{})}
+			watch: make(map[string]struct{}), buddies: make(map[string]struct{})}
 		if prior := m.online[user.name]; prior != nil {
 			m.remove(prior)
 			prior.conn.CloseWithReason("replaced by Messenger sign-in")
@@ -290,7 +293,8 @@ func (m *messenger) roster(ctx context.Context, user *buddyClient, id, list stri
 	user.conn.Send(aries.Reply("RGET", map[string]string{"ID": id, "SIZE": strconv.Itoa(len(entries))}))
 	for _, name := range entries {
 		sendRoster(user, id, name)
-		if list == "B" {
+		if list == "B" && len(user.buddies) < 200 {
+			user.buddies[name] = struct{}{}
 			m.watch(user, name)
 		}
 	}
@@ -364,8 +368,10 @@ func (m *messenger) relationship(ctx context.Context, user *buddyClient, tag, id
 	user.conn.Send(aries.Reply(tag, reply))
 	if changed && (op == "remove" || op == "block") {
 		delete(user.watch, other)
+		delete(user.buddies, other)
 		if to := m.online[other]; to != nil {
 			delete(to.watch, user.name)
+			delete(to.buddies, user.name)
 		}
 	}
 }
@@ -381,9 +387,11 @@ func (m *messenger) addBuddy(ctx context.Context, user *buddyClient, tag, other 
 	if !added {
 		return
 	}
+	user.buddies[other] = struct{}{}
 	m.watch(user, other)
 	if recipient := m.online[other]; recipient != nil {
 		sendRoster(recipient, "1", user.name)
+		recipient.buddies[user.name] = struct{}{}
 		m.watch(recipient, user.name)
 		if notice.ID != 0 && recipient.inboxReady {
 			m.deliver(recipient, notice)
@@ -412,7 +420,14 @@ func (m *messenger) watch(user *buddyClient, other string) {
 	}
 }
 
+// broadcast publishes name's presence here and pushes it to its watchers.
+// Callers hold m.mu.
 func (m *messenger) broadcast(name string) {
+	m.lobby.opts.Presence.Set(gameKey, name, m.status(name))
+	m.notifyWatchers(name)
+}
+
+func (m *messenger) notifyWatchers(name string) {
 	for _, viewer := range m.online {
 		if _, subscribed := viewer.watch[name]; subscribed {
 			m.presence(viewer, name)
@@ -420,17 +435,45 @@ func (m *messenger) broadcast(name string) {
 	}
 }
 
-func (m *messenger) presence(viewer *buddyClient, name string) {
-	fields := map[string]string{"USER": name, "SHOW": "DISC", "TITL": ""}
+// remotePresence follows a persona's presence in another title while it has
+// none here.
+func (m *messenger) remotePresence(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.status(name) == nil {
+		m.notifyWatchers(name)
+	}
+}
+
+// status is name's presence fields here, or nil when it is offline here.
+func (m *messenger) status(name string) map[string]string {
 	if other := m.online[name]; other != nil {
-		fields["SHOW"], fields["TITL"] = other.show, other.title
+		fields := map[string]string{"SHOW": other.show, "TITL": other.title}
 		// The retail presence reader uses PROD to mark an online buddy as playing.
 		if other.product != "" {
 			fields["PROD"] = other.product
 		}
-	} else if m.lobbyOnline[name] != nil {
+		return fields
+	}
+	if m.lobbyOnline[name] != nil {
 		// Keep the buddy eligible for room challenges while Messenger reconnects.
-		fields["SHOW"], fields["TITL"], fields["PROD"] = "CHAT", messengerTitle, lobbyPresenceProduct
+		return map[string]string{"SHOW": "CHAT", "TITL": messengerTitle, "PROD": lobbyPresenceProduct}
+	}
+	return nil
+}
+
+func (m *messenger) presence(viewer *buddyClient, name string) {
+	fields := map[string]string{"USER": name, "SHOW": "DISC", "TITL": ""}
+	status := m.status(name)
+	if _, buddy := viewer.buddies[name]; status == nil && buddy {
+		if s, ok := m.lobby.opts.Presence.Elsewhere(gameKey, name); ok {
+			status = s.Fields
+		}
+	}
+	for _, key := range []string{"SHOW", "TITL", "PROD"} {
+		if value, ok := status[key]; ok && wireText(value, 64) {
+			fields[key] = value
+		}
 	}
 	viewer.conn.Send(aries.Reply("PGET", fields))
 }
