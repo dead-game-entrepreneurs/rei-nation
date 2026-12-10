@@ -60,8 +60,10 @@ with **Edit Account**.
 The server can share one PostgreSQL server with other services, each with its
 own database and role. Rei Nation's database and role are both `eanation`, and
 its tables live in the `eanation` schema, created by the first migration. The
-role needs to own the database (or hold `CREATE` on it); it needs no superuser
-rights.
+role must own the database; it needs no superuser rights. A role that only
+holds a `CREATE` grant is not enough: the external restore's
+`DROP OWNED BY CURRENT_USER` revokes grants made to the role, and the restore
+could then not recreate the schema.
 
 1. Create the role and database on the server, for example with
    `CREATE ROLE eanation LOGIN PASSWORD '...'`, `CREATE DATABASE eanation OWNER
@@ -75,20 +77,32 @@ rights.
 3. `docker compose up -d --wait` starts only the server, which migrates the
    new database at startup.
 
-To move an existing installation, dump the bundled database, switch `.env`
-as above, load the dump into the empty external database and start the same
-release again:
+To move an existing installation, write the external settings to a separate
+`.env.external` first (a copy of `.env` with `COMPOSE_PROFILES=`,
+`REI_NATION_DATABASE_URL` and the role's `POSTGRES_PASSWORD`). Then stop the
+server, dump the bundled database, swap in the new `.env`, load the dump into
+the empty external database and start the same release again. On the RackNerd
+host, run it in the checkout under `deploy.lock`, as below, so an automatic
+deployment cannot restart the bundled server between the dump and the switch:
 
 ```sh
-docker compose stop rei-nation
-docker compose exec -T postgres pg_dump -U eanation -Fc eanation > eanation.dump
-# Edit .env: COMPOSE_PROFILES=, REI_NATION_DATABASE_URL and POSTGRES_PASSWORD.
-docker compose run --rm --no-deps -T pg-client 'set -e; pg_restore --no-owner --no-privileges -f /tmp/restore.sql
-  exec psql -q -1 -v ON_ERROR_STOP=1 -d "$REI_NATION_DATABASE_URL" -o /dev/null -f /tmp/restore.sql' < eanation.dump
-docker compose up -d --wait rei-nation
+cd ~/rei-nation && bash -euo pipefail <<'MOVE'
+exec 9>deploy.lock && flock 9    # no deployment can start meanwhile
+compose() { docker compose --env-file .env "$@"; }
+grep -q '^COMPOSE_PROFILES=' .env || export COMPOSE_PROFILES=postgres
+compose stop rei-nation < /dev/null
+(umask 077 && compose exec -T postgres pg_dump -U eanation -d eanation -Fc < /dev/null > move.dump)
+unset COMPOSE_PROFILES
+cp .env .env.bundled && mv .env.external .env
+compose run --rm --no-deps -T pg-client 'set -e; pg_restore --no-owner --no-privileges -f /tmp/restore.sql
+  exec psql -q -1 -v ON_ERROR_STOP=1 -d "$REI_NATION_DATABASE_URL" -o /dev/null -f /tmp/restore.sql' < move.dump
+compose up -d --wait --wait-timeout 90 rei-nation < /dev/null
+MOVE
 ```
 
-The bundled volume stays until you remove it. The deploy and backup scripts
+If a step fails, `.env.bundled` and `move.dump` hold the previous settings
+and data. Elsewhere, run the same commands without the lock. The bundled
+volume stays until you remove it. The deploy and backup scripts
 refuse an `.env` that sets `REI_NATION_DATABASE_URL` while the `postgres`
 profile is on, since the server would use the URL and the scripts would dump
 the idle bundled database.

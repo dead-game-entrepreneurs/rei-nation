@@ -18,8 +18,11 @@ compose() {
   (cd "$root" && docker compose --env-file .env "$@")
 }
 # A URL with the profile on would back up the idle bundled database instead of
-# the one the server uses; refuse that combination.
-external_url() { grep -Eq '^REI_NATION_DATABASE_URL=["'"'"']?[^"'"'"'[:space:]]' "$root/.env"; }
+# the one the server uses; refuse that combination. The rendered configuration
+# holds the value the server gets, from .env or the shell.
+external_url() {
+  compose config | grep -E '^ +REI_NATION_DATABASE_URL: +("[^"]|[^" ])' > /dev/null
+}
 if compose config --services | grep -x postgres > /dev/null; then
   if external_url; then
     echo 'REI_NATION_DATABASE_URL is set while the bundled postgres profile is on; not backing up' >&2

@@ -44,7 +44,7 @@ session per persona (or per FESL connection), never per account.
 | Title | One session is | Lobbies | Notes |
 | --- | --- | --- | --- |
 | `nascar04` | a persona with a lobby socket, a Messenger socket or a seat in a race | the rooms, then head-to-head races | [Stats](../games/nascar04/online-map.md#stats) |
-| `gera` | a logged-in FESL connection (its latest key), or a Theater connection whose persona has none | Theater's hosted games | [Stats](../games/gera/online-map.md#stats) |
+| `gera` | a persona with a logged-in FESL connection (its latest key) or a Theater connection, counted once | Theater's hosted games | [Stats](../games/gera/online-map.md#stats) |
 | `tsfp` | a FESL connection signed in to an account | Theater's hosted games | [Stats](../games/tsfp/online-map.md#stats) |
 | `tsbo` | a persona with a lobby socket or on a visit | the five neighbourhood rooms, then visits | [Stats](../games/tsbo/online-map.md#stats) |
 

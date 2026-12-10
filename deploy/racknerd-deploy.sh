@@ -61,8 +61,11 @@ if compose config --services | grep -x postgres > /dev/null; then
   bundled=1
 fi
 # A URL with the profile on would back up the idle bundled database instead of
-# the one the server uses; refuse that combination.
-external_url() { grep -Eq '^REI_NATION_DATABASE_URL=["'"'"']?[^"'"'"'[:space:]]' "$root/.env"; }
+# the one the server uses; refuse that combination. The rendered configuration
+# holds the value the server gets, from .env or the shell.
+external_url() {
+  compose config | grep -E '^ +REI_NATION_DATABASE_URL: +("[^"]|[^" ])' > /dev/null
+}
 if [[ -n $bundled ]] && external_url; then
   echo 'REI_NATION_DATABASE_URL is set while the bundled postgres profile is on; set COMPOSE_PROFILES= or clear the URL' >&2
   exit 1

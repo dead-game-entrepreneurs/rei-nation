@@ -172,6 +172,23 @@ func TestStatsCountPlayersAndRacesWithoutNames(t *testing.T) {
 	require.Equal(t, "Head-to-head", *race.GameType)
 	require.NotNil(t, race.StartedAt)
 
+	// A rematch on the same sockets replaces the first race.
+	host.Send("chal", map[string]string{"PERS": personas[1], "HOST": "1"})
+	host.Expect("chal", nil)
+	guest.Send("chal", map[string]string{"PERS": personas[0]})
+	guest.Expect("chal", nil)
+	host.Expect("+ses", nil)
+	guest.Expect("+ses", nil)
+	doc, _ = fetch(t, list)
+	var races []string
+	for _, l := range doc.Games[0].Lobbies {
+		if l.State == "playing" {
+			races = append(races, l.ID)
+		}
+	}
+	require.Len(t, races, 1, "only the rematch is in progress")
+	require.NotEqual(t, race.ID, races[0])
+
 	// The game closes its lobby sockets while racing; the race and its drivers still count.
 	host.Conn.Close()
 	guest.Conn.Close()
