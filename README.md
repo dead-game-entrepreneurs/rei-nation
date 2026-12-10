@@ -302,7 +302,7 @@ Run `scripts/test-integration.sh` on Linux with Docker, OpenSSL and a local inst
 Pushes to `main` deploy both the server and remote TSFP relay only after the
 verification and integration jobs pass. Deployment credentials live in the
 protected `production` GitHub environment, never in the public repository.
-An organization administrator must approve each production job. The SSH key is
+Deploys run without manual approval; the environment only limits them to `main`. The SSH key is
 also restricted on each host to the matching script under `deploy/`.
 
 Title adapters live under `internal/games/<key>` and compose the shared
