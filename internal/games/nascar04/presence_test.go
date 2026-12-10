@@ -199,16 +199,17 @@ func TestLobbyDepartureRechecksFriendshipBeforeRemotePresence(t *testing.T) {
 	}
 }
 
-// gatedStore holds each AcceptedFriends query until the test opens the gate.
+// gatedStore holds each AcceptedFriends query until the test closes the
+// release channel that query handed it.
 type gatedStore struct {
 	*storage.Postgres
-	entered chan string
-	gate    chan struct{}
+	entered chan chan struct{}
 }
 
 func (g gatedStore) AcceptedFriends(ctx context.Context, name string) ([]storage.Persona, error) {
-	g.entered <- name
-	<-g.gate
+	release := make(chan struct{})
+	g.entered <- release
+	<-release
 	return g.Postgres.AcceptedFriends(ctx, name)
 }
 
@@ -224,7 +225,7 @@ func TestRemotePresenceSkipsViewersCachedDuringTheCheck(t *testing.T) {
 	db, err := storage.Open(ctx, dsn)
 	require.NoError(t, err)
 	defer db.Close()
-	store := gatedStore{Postgres: db, entered: make(chan string, 4), gate: make(chan struct{})}
+	store := gatedStore{Postgres: db, entered: make(chan chan struct{}, 4)}
 	hub := presence.New()
 	lobbyLn, err := net.Listen("tcp4", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -279,24 +280,30 @@ func TestRemotePresenceSkipsViewersCachedDuringTheCheck(t *testing.T) {
 
 	// The friend comes online elsewhere; the check for the early viewer waits.
 	hub.Set("gera", friend, map[string]string{"SHOW": "CHAT", "TITL": "GERA"})
-	require.Equal(t, friend, <-store.entered)
+	earlyCheck := <-store.entered
 	// Meanwhile the late viewer caches the friend, and is then blocked.
 	l.send("RGET", map[string]string{"ID": "1", "LIST": "B"})
 	l.expect("PGET", map[string]string{"USER": friend, "SHOW": "DISC"})
-	require.Equal(t, friend, <-store.entered, "the late roster load queued its own check")
+	lateCheck := <-store.entered // the late roster load queued its own check
 	_, err = db.ChangeBuddy(ctx, friend, late, "block")
 	require.NoError(t, err)
-	close(store.gate)
 
+	// The early check notifies while the late viewer's stale entry still exists.
+	close(earlyCheck)
 	e.expect("PGET", map[string]string{"USER": friend, "SHOW": "CHAT", "TITL": "GERA"})
-	l.c.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
-	for {
-		f, err := aries.Read(l.c)
-		if err != nil {
-			break
-		}
-		if fields := f.Fields(); f.Tag == "PGET" && fields["USER"] == friend {
-			require.Equal(t, "DISC", fields["SHOW"], "the blocked viewer saw another title's status")
+	expectOnlyOffline := func() {
+		l.c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+		for {
+			f, err := aries.Read(l.c)
+			if err != nil {
+				return
+			}
+			if fields := f.Fields(); f.Tag == "PGET" && fields["USER"] == friend {
+				require.Equal(t, "DISC", fields["SHOW"], "the blocked viewer saw another title's status")
+			}
 		}
 	}
+	expectOnlyOffline()
+	close(lateCheck)
+	expectOnlyOffline()
 }
