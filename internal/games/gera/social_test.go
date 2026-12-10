@@ -99,6 +99,16 @@ func (s *memSocial) Friends(ctx context.Context, name string) ([]storage.Friend,
 	return out, nil
 }
 
+func (s *memSocial) FriendState(ctx context.Context, self, other string) (storage.FriendState, error) {
+	friends, _ := s.Friends(ctx, self)
+	for _, f := range friends {
+		if f.Name == other {
+			return f.State, nil
+		}
+	}
+	return 0, nil
+}
+
 func (s *memSocial) RequestFriend(_ context.Context, self, other string) (storage.FriendState, error) {
 	s.smu.Lock()
 	defer s.smu.Unlock()

@@ -112,7 +112,7 @@ func (m *messenger) Handle(ctx context.Context, c *aries.Client, in aries.Frame)
 		m.roster(ctx, c, id, persona.Name, f)
 	case "PADD", "PDEL":
 		buddy, ok := m.target(ctx, f["USER"])
-		if !ok || !m.accepted(ctx, persona.Name, buddy.ID) {
+		if !ok || !m.accepted(ctx, persona.Name, buddy.Name) {
 			reply("user")
 			return
 		}
@@ -315,13 +315,12 @@ func (m *messenger) friends(ctx context.Context, self string) []storage.TSFPBudd
 	return roster
 }
 
-func (m *messenger) accepted(ctx context.Context, self string, target int64) bool {
-	for _, b := range m.friends(ctx, self) {
-		if b.ID == target && b.State == "S" {
-			return true
-		}
+func (m *messenger) accepted(ctx context.Context, self, target string) bool {
+	if m.store == nil {
+		return false
 	}
-	return false
+	state, err := m.store.FriendState(ctx, self, target)
+	return err == nil && state == storage.FriendAccepted
 }
 
 func (m *messenger) roster(ctx context.Context, c *aries.Client, id, self string, f map[string]string) {

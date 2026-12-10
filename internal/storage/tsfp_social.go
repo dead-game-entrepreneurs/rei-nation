@@ -17,6 +17,7 @@ type TSFPSocialStore interface {
 	TSFPPersona(context.Context, string) (Persona, bool, error)
 	TSFPSearch(context.Context, string, int) ([]Persona, error)
 	TSFPRoster(context.Context, string) ([]TSFPBuddy, error)
+	FriendState(context.Context, string, string) (FriendState, error)
 	TSFPFriendship(context.Context, string, string, string) (previous, current string, err error)
 }
 
@@ -101,6 +102,11 @@ func (p *Postgres) TSFPFriendship(ctx context.Context, self, other, operation st
 		case previous != "" && (operation == "remove" || operation == "decline" && previous == "R"):
 			_, err = tx.Exec(ctx, "DELETE FROM eanation.buddies WHERE a=$1 AND b=$2", a, b)
 			current = ""
+			if err == nil {
+				// As in ChangeBuddy: a removed pair's unread add notice is stale.
+				_, err = tx.Exec(ctx, `DELETE FROM eanation.mailbox WHERE kind=$3 AND
+					((sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1))`, a, b, BuddyAddedMail)
+			}
 		}
 		return err
 	})

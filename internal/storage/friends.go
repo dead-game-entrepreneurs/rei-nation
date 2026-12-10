@@ -34,6 +34,7 @@ var ErrFriendUnavailable = errors.New("friend unavailable")
 type FriendStore interface {
 	PersonaByName(context.Context, string) (Persona, bool, error)
 	Friends(context.Context, string) ([]Friend, error)
+	FriendState(context.Context, string, string) (FriendState, error)
 	RequestFriend(context.Context, string, string) (FriendState, error)
 	AnswerFriend(context.Context, string, string, bool) (bool, error)
 }
@@ -70,6 +71,26 @@ func (p *Postgres) Friends(ctx context.Context, name string) ([]Friend, error) {
 		}
 		return f, err
 	})
+}
+
+// FriendState is self's view of its row with other, or 0 when there is none.
+// Unlike Friends it is not capped at the 100 rows a roster shows.
+func (p *Postgres) FriendState(ctx context.Context, self, other string) (FriendState, error) {
+	var inviter string
+	var accepted bool
+	err := p.pool.QueryRow(ctx, `SELECT inviter, accepted FROM eanation.buddies WHERE a=$1 AND b=$2`,
+		min(self, other), max(self, other)).Scan(&inviter, &accepted)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows) || self == other:
+		return 0, nil
+	case err != nil:
+		return 0, err
+	case accepted:
+		return FriendAccepted, nil
+	case inviter == self:
+		return FriendOutgoing, nil
+	}
+	return FriendIncoming, nil
 }
 
 // RequestFriend records a request from self to other. A request to someone who

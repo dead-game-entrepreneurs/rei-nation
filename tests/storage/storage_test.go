@@ -236,3 +236,37 @@ func TestBlockLimitIsSharedAndReported(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok, "the refused block did not apply")
 }
+
+// FriendState answers for one pair however many friends either side has, and
+// a TSFP removal also drops NASCAR's unread add notice.
+func TestFriendStateAndTSFPRemovalCleanup(t *testing.T) {
+	p, suffix := pgtest.Open(t)
+	ctx := context.Background()
+	ps := pgtest.Personas(t, p, suffix, "one", "two", "three")
+	one, two, three := ps[0].Name, ps[1].Name, ps[2].Name
+	_, err := p.RequestFriend(ctx, one, two)
+	require.NoError(t, err)
+	state, err := p.FriendState(ctx, one, two)
+	require.NoError(t, err)
+	require.Equal(t, storage.FriendOutgoing, state)
+	state, err = p.FriendState(ctx, two, one)
+	require.NoError(t, err)
+	require.Equal(t, storage.FriendIncoming, state)
+	state, err = p.FriendState(ctx, one, three)
+	require.NoError(t, err)
+	require.Zero(t, state)
+
+	_, added, err := p.AddBuddy(ctx, "nascar04", three, one, "added")
+	require.NoError(t, err)
+	require.True(t, added)
+	_, queued, err := p.QueueMail(ctx, "nascar04", storage.Mail{From: three, To: one, Kind: "C", Body: "synthetic"})
+	require.NoError(t, err)
+	require.True(t, queued)
+	_, current, err := p.TSFPFriendship(ctx, one, three, "remove")
+	require.NoError(t, err)
+	require.Empty(t, current)
+	mail, err := p.Mailbox(ctx, "nascar04", one)
+	require.NoError(t, err)
+	require.Len(t, mail, 1, "only the ordinary message is left")
+	require.Equal(t, "C", mail[0].Kind)
+}

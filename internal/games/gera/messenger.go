@@ -507,16 +507,11 @@ func (h *messenger) friend(ctx context.Context, self string, m fesl.Message) (st
 
 // state is self's roster state for other, or 0 when there is none.
 func (h *messenger) state(ctx context.Context, self, other string) storage.FriendState {
-	friends, err := h.srv.social.Friends(ctx, self)
+	state, err := h.srv.social.FriendState(ctx, self, other)
 	if err != nil {
 		h.srv.opts.Log.Error("messenger roster read failed", "error", err)
 	}
-	for _, f := range friends {
-		if f.Name == other {
-			return f.State
-		}
-	}
-	return 0
+	return state
 }
 
 func (h *messenger) changeRoster(ctx context.Context, c *aries.Client, m fesl.Message, p *msgSession, ack func(uint32, ...fesl.Field)) {
