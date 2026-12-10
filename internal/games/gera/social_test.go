@@ -72,7 +72,7 @@ func (s *memSocial) SearchPersonas(_ context.Context, prefix string, limit int) 
 	return out[:min(len(out), limit)], nil
 }
 
-func (s *memSocial) Friends(ctx context.Context, _ string, name string) ([]storage.Friend, error) {
+func (s *memSocial) Friends(ctx context.Context, name string) ([]storage.Friend, error) {
 	s.smu.Lock()
 	defer s.smu.Unlock()
 	var out []storage.Friend
@@ -96,7 +96,7 @@ func (s *memSocial) Friends(ctx context.Context, _ string, name string) ([]stora
 	return out, nil
 }
 
-func (s *memSocial) RequestFriend(_ context.Context, _, self, other string) (storage.FriendState, error) {
+func (s *memSocial) RequestFriend(_ context.Context, self, other string) (storage.FriendState, error) {
 	s.smu.Lock()
 	defer s.smu.Unlock()
 	f := s.friends[pair(self, other)]
@@ -113,7 +113,7 @@ func (s *memSocial) RequestFriend(_ context.Context, _, self, other string) (sto
 	return storage.FriendAccepted, nil
 }
 
-func (s *memSocial) AnswerFriend(_ context.Context, _, self, requester string, accept bool) (bool, error) {
+func (s *memSocial) AnswerFriend(_ context.Context, self, requester string, accept bool) (bool, error) {
 	s.smu.Lock()
 	defer s.smu.Unlock()
 	k := pair(self, requester)
@@ -129,7 +129,7 @@ func (s *memSocial) AnswerFriend(_ context.Context, _, self, requester string, a
 	return true, nil
 }
 
-func (s *memSocial) ChangeBuddy(_ context.Context, _, self, other, op string) (bool, error) {
+func (s *memSocial) ChangeBuddy(_ context.Context, self, other, op string) (bool, error) {
 	s.smu.Lock()
 	defer s.smu.Unlock()
 	k := pair(self, other)
@@ -462,8 +462,8 @@ func TestMessengerOfflineMessageAndPresence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	store.RequestFriend(ctx, gameKey, "Bond", "Oddjob")
-	store.RequestFriend(ctx, gameKey, "Oddjob", "Bond")
+	store.RequestFriend(ctx, "Bond", "Oddjob")
+	store.RequestFriend(ctx, "Oddjob", "Bond")
 	bond, _, _ := store.PersonaByName(ctx, "Bond")
 	odd, _, _ := store.PersonaByName(ctx, "Oddjob")
 
@@ -627,8 +627,8 @@ func startMessengerPair(t *testing.T) (s *server, addr string, bond, odd storage
 			t.Fatal(err)
 		}
 	}
-	store.RequestFriend(ctx, gameKey, "Bond", "Oddjob")
-	store.RequestFriend(ctx, gameKey, "Oddjob", "Bond")
+	store.RequestFriend(ctx, "Bond", "Oddjob")
+	store.RequestFriend(ctx, "Oddjob", "Bond")
 	bond, _, _ = store.PersonaByName(ctx, "Bond")
 	odd, _, _ = store.PersonaByName(ctx, "Oddjob")
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")

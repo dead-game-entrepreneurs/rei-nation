@@ -282,7 +282,7 @@ func (m *messenger) roster(ctx context.Context, user *buddyClient, id, list stri
 	if list != "I" {
 		list = "B"
 	}
-	entries, err := m.store.Roster(ctx, gameKey, user.name, list)
+	entries, err := m.store.Roster(ctx, user.name, list)
 	if err != nil {
 		user.conn.Send(aries.Reply("RGETfail", map[string]string{"ID": id, "SIZE": "0"}))
 		return
@@ -306,7 +306,7 @@ func (m *messenger) subscription(ctx context.Context, user *buddyClient, tag, ta
 		delete(user.watch, other)
 		return
 	}
-	if allowed, err := m.store.CanContact(ctx, gameKey, user.name, other); err == nil && allowed {
+	if allowed, err := m.store.CanContact(ctx, user.name, other); err == nil && allowed {
 		m.watch(user, other)
 	}
 }
@@ -353,7 +353,7 @@ func (m *messenger) relationship(ctx context.Context, user *buddyClient, tag, id
 		m.addBuddy(ctx, user, tag, other, reply)
 		return
 	}
-	changed, err := m.store.ChangeBuddy(ctx, gameKey, user.name, other, op)
+	changed, err := m.store.ChangeBuddy(ctx, user.name, other, op)
 	if err != nil {
 		user.conn.Send(aries.Reply(tag+"fail", reply))
 		return

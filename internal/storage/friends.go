@@ -8,7 +8,7 @@ import (
 )
 
 // FriendState is one side's view of a buddies row in a title that asks before
-// adding a friend. NASCAR 04 adds buddies at once and does not use these.
+// adding a friend. NASCAR 04 adds buddies at once and lists only accepted ones.
 type FriendState int
 
 const (
@@ -29,13 +29,13 @@ type Friend struct {
 // full roster.
 var ErrFriendUnavailable = errors.New("friend unavailable")
 
-// FriendStore keeps request-and-accept friendships in the shared buddies
-// table. Removing and blocking use MessengerStore.ChangeBuddy.
+// FriendStore keeps request-and-accept friendships in the buddies table every
+// title shares. Removing and blocking use MessengerStore.ChangeBuddy.
 type FriendStore interface {
 	PersonaByName(context.Context, string) (Persona, bool, error)
-	Friends(context.Context, string, string) ([]Friend, error)
-	RequestFriend(context.Context, string, string, string) (FriendState, error)
-	AnswerFriend(context.Context, string, string, string, bool) (bool, error)
+	Friends(context.Context, string) ([]Friend, error)
+	RequestFriend(context.Context, string, string) (FriendState, error)
+	AnswerFriend(context.Context, string, string, bool) (bool, error)
 }
 
 func (p *Postgres) PersonaByName(ctx context.Context, name string) (Persona, bool, error) {
@@ -48,11 +48,11 @@ func (p *Postgres) PersonaByName(ctx context.Context, name string) (Persona, boo
 	return persona, err == nil, err
 }
 
-func (p *Postgres) Friends(ctx context.Context, title, name string) ([]Friend, error) {
-	rows, err := p.pool.Query(ctx, `SELECT o.id, o.name, f.accepted, f.inviter=$2
+func (p *Postgres) Friends(ctx context.Context, name string) ([]Friend, error) {
+	rows, err := p.pool.Query(ctx, `SELECT o.id, o.name, f.accepted, f.inviter=$1
 		FROM eanation.buddies f JOIN eanation.personas o
-			ON o.name = CASE WHEN f.a=$2 THEN f.b ELSE f.a END AND o.deleted_at IS NULL
-		WHERE f.title=$1 AND (f.a=$2 OR f.b=$2) ORDER BY lower(o.name) LIMIT 100`, title, name)
+			ON o.name = CASE WHEN f.a=$1 THEN f.b ELSE f.a END AND o.deleted_at IS NULL
+		WHERE f.a=$1 OR f.b=$1 ORDER BY lower(o.name) LIMIT 100`, name)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +74,7 @@ func (p *Postgres) Friends(ctx context.Context, title, name string) ([]Friend, e
 
 // RequestFriend records a request from self to other. A request to someone who
 // already asked self accepts theirs. The result is self's view afterwards.
-func (p *Postgres) RequestFriend(ctx context.Context, title, self, other string) (FriendState, error) {
+func (p *Postgres) RequestFriend(ctx context.Context, self, other string) (FriendState, error) {
 	if self == other {
 		return 0, ErrFriendUnavailable
 	}
@@ -87,7 +87,7 @@ func (p *Postgres) RequestFriend(ctx context.Context, title, self, other string)
 		var inviter string
 		var accepted bool
 		err := tx.QueryRow(ctx, `SELECT inviter, accepted FROM eanation.buddies
-			WHERE title=$1 AND a=$2 AND b=$3`, title, a, b).Scan(&inviter, &accepted)
+			WHERE a=$1 AND b=$2`, a, b).Scan(&inviter, &accepted)
 		switch {
 		case err == nil && accepted:
 			state = FriendAccepted
@@ -97,22 +97,22 @@ func (p *Postgres) RequestFriend(ctx context.Context, title, self, other string)
 			return nil
 		case err == nil:
 			state = FriendAccepted
-			_, err = tx.Exec(ctx, "UPDATE eanation.buddies SET accepted=true WHERE title=$1 AND a=$2 AND b=$3", title, a, b)
+			_, err = tx.Exec(ctx, "UPDATE eanation.buddies SET accepted=true WHERE a=$1 AND b=$2", a, b)
 			return err
 		case !errors.Is(err, pgx.ErrNoRows):
 			return err
 		}
-		if ok, err := contact(ctx, tx, title, self, other); err != nil || !ok {
+		if ok, err := contact(ctx, tx, self, other); err != nil || !ok {
 			if err == nil {
 				err = ErrFriendUnavailable
 			}
 			return err
 		}
-		r, err := tx.Exec(ctx, `INSERT INTO eanation.buddies(title,a,b,inviter,accepted)
-			SELECT $1,$2,$3,$4,false WHERE NOT EXISTS (
-				SELECT 1 FROM (SELECT count(*) n FROM eanation.buddies WHERE title=$1 AND (a=$2 OR b=$2)
-					UNION ALL SELECT count(*) FROM eanation.buddies WHERE title=$1 AND (a=$3 OR b=$3)) counts WHERE n>=100
-			)`, title, a, b, self)
+		r, err := tx.Exec(ctx, `INSERT INTO eanation.buddies(a,b,inviter,accepted)
+			SELECT $1,$2,$3,false WHERE NOT EXISTS (
+				SELECT 1 FROM (SELECT count(*) n FROM eanation.buddies WHERE a=$1 OR b=$1
+					UNION ALL SELECT count(*) FROM eanation.buddies WHERE a=$2 OR b=$2) counts WHERE n>=100
+			)`, a, b, self)
 		if err != nil {
 			return err
 		}
@@ -127,15 +127,15 @@ func (p *Postgres) RequestFriend(ctx context.Context, title, self, other string)
 
 // AnswerFriend accepts or declines a pending request that requester sent to
 // self. It reports false when there was no such request.
-func (p *Postgres) AnswerFriend(ctx context.Context, title, self, requester string, accept bool) (bool, error) {
+func (p *Postgres) AnswerFriend(ctx context.Context, self, requester string, accept bool) (bool, error) {
 	if self == requester {
 		return false, nil
 	}
 	a, b := min(self, requester), max(self, requester)
-	stmt := "DELETE FROM eanation.buddies WHERE title=$1 AND a=$2 AND b=$3 AND inviter=$4 AND NOT accepted"
+	stmt := "DELETE FROM eanation.buddies WHERE a=$1 AND b=$2 AND inviter=$3 AND NOT accepted"
 	if accept {
-		stmt = "UPDATE eanation.buddies SET accepted=true WHERE title=$1 AND a=$2 AND b=$3 AND inviter=$4 AND NOT accepted"
+		stmt = "UPDATE eanation.buddies SET accepted=true WHERE a=$1 AND b=$2 AND inviter=$3 AND NOT accepted"
 	}
-	r, err := p.pool.Exec(ctx, stmt, title, a, b, requester)
+	r, err := p.pool.Exec(ctx, stmt, a, b, requester)
 	return err == nil && r.RowsAffected() == 1, err
 }

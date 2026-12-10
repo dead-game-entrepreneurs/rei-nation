@@ -1,0 +1,190 @@
+package storage_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
+	"github.com/dead-game-entrepreneurs/rei-nation/tests/support/pgtest"
+)
+
+func TestFriendRequests(t *testing.T) {
+	p, suffix := pgtest.Open(t)
+	ctx := context.Background()
+	ps := pgtest.Personas(t, p, suffix, "a", "b", "c")
+	a, b, c := ps[0].Name, ps[1].Name, ps[2].Name
+
+	s, err := p.RequestFriend(ctx, a, b)
+	require.NoError(t, err)
+	require.Equal(t, storage.FriendOutgoing, s)
+	s, err = p.RequestFriend(ctx, a, b)
+	require.NoError(t, err)
+	require.Equal(t, storage.FriendOutgoing, s, "repeat request")
+	friends, err := p.Friends(ctx, b)
+	require.NoError(t, err)
+	require.Equal(t, []storage.Friend{{ID: ps[0].ID, Name: a, State: storage.FriendIncoming}}, friends)
+	// Only the recipient can answer.
+	ok, _ := p.AnswerFriend(ctx, a, b, true)
+	require.False(t, ok, "sender answered its own request")
+	ok, err = p.AnswerFriend(ctx, b, a, true)
+	require.NoError(t, err)
+	require.True(t, ok)
+	friends, err = p.Friends(ctx, a)
+	require.NoError(t, err)
+	require.Len(t, friends, 1)
+	require.Equal(t, storage.FriendAccepted, friends[0].State)
+
+	// Crossing requests accept each other.
+	p.RequestFriend(ctx, a, c)
+	s, err = p.RequestFriend(ctx, c, a)
+	require.NoError(t, err)
+	require.Equal(t, storage.FriendAccepted, s, "crossing request")
+
+	// A declined request is gone; a block refuses new requests.
+	p.RequestFriend(ctx, b, c)
+	ok, _ = p.AnswerFriend(ctx, c, b, false)
+	require.True(t, ok, "decline failed")
+	_, err = p.ChangeBuddy(ctx, c, b, "block")
+	require.NoError(t, err)
+	_, err = p.RequestFriend(ctx, b, c)
+	require.ErrorIs(t, err, storage.ErrFriendUnavailable, "request to a blocker")
+	ok, err = p.ChangeBuddy(ctx, a, b, "remove")
+	require.NoError(t, err)
+	require.True(t, ok)
+	friends, err = p.Friends(ctx, b)
+	require.NoError(t, err)
+	require.Empty(t, friends, "b's roster after remove")
+}
+
+// One friend graph serves every title: a request made in a title that asks
+// first is pending everywhere, and NASCAR 04's immediate add accepts it.
+func TestFriendsAreSharedAcrossTitles(t *testing.T) {
+	p, suffix := pgtest.Open(t)
+	ctx := context.Background()
+	ps := pgtest.Personas(t, p, suffix, "ace", "bond", "cole")
+	ace, bond, cole := ps[0].Name, ps[1].Name, ps[2].Name
+
+	// GoldenEye-style request: pending in TSFP's roster, absent from NASCAR's.
+	_, err := p.RequestFriend(ctx, ace, bond)
+	require.NoError(t, err)
+	roster, err := p.TSFPRoster(ctx, bond)
+	require.NoError(t, err)
+	require.Equal(t, []storage.TSFPBuddy{{Persona: ps[0], State: "R"}}, roster)
+	names, err := p.Roster(ctx, bond, "B")
+	require.NoError(t, err)
+	require.Empty(t, names, "NASCAR lists only accepted buddies")
+
+	// NASCAR's add accepts it and notifies in NASCAR's mailbox only.
+	notice, added, err := p.AddBuddy(ctx, "nascar04", bond, ace, "added")
+	require.NoError(t, err)
+	require.True(t, added)
+	require.NotZero(t, notice.ID)
+	friends, err := p.Friends(ctx, ace)
+	require.NoError(t, err)
+	require.Equal(t, []storage.Friend{{ID: ps[1].ID, Name: bond, State: storage.FriendAccepted}}, friends)
+	names, err = p.Roster(ctx, ace, "B")
+	require.NoError(t, err)
+	require.Equal(t, []string{bond}, names)
+	_, _, err = p.AddBuddy(ctx, "nascar04", ace, bond, "again")
+	require.NoError(t, err)
+	mail, err := p.Mailbox(ctx, "nascar04", ace)
+	require.NoError(t, err)
+	require.Len(t, mail, 1, "re-adding an accepted buddy sends nothing")
+	mail, err = p.Mailbox(ctx, "gera", ace)
+	require.NoError(t, err)
+	require.Empty(t, mail, "mail stays in the title that wrote it")
+
+	// TSFP sees the same friendship and can remove it for everyone.
+	previous, current, err := p.TSFPFriendship(ctx, ace, bond, "remove")
+	require.NoError(t, err)
+	require.Equal(t, "S", previous)
+	require.Empty(t, current)
+	friends, err = p.Friends(ctx, bond)
+	require.NoError(t, err)
+	require.Empty(t, friends)
+
+	// A block made in one title stops requests, contact and mail in all of them.
+	_, err = p.RequestFriend(ctx, cole, ace)
+	require.NoError(t, err)
+	_, queued, err := p.QueueMail(ctx, "tsfp", storage.Mail{From: cole, To: ace, Kind: "C", Body: "synthetic"})
+	require.NoError(t, err)
+	require.True(t, queued)
+	changed, err := p.ChangeBuddy(ctx, ace, cole, "block")
+	require.NoError(t, err)
+	require.True(t, changed)
+	ok, err := p.CanContact(ctx, cole, ace)
+	require.NoError(t, err)
+	require.False(t, ok)
+	_, current, err = p.TSFPFriendship(ctx, cole, ace, "request")
+	require.NoError(t, err)
+	require.Empty(t, current)
+	_, _, err = p.AddBuddy(ctx, "nascar04", cole, ace, "added")
+	require.Error(t, err)
+	mail, err = p.Mailbox(ctx, "tsfp", ace)
+	require.NoError(t, err)
+	require.Empty(t, mail, "blocking drops the pair's mail in every title")
+	friends, err = p.Friends(ctx, ace)
+	require.NoError(t, err)
+	require.Empty(t, friends, "blocking drops the pending request")
+	blocked, err := p.Roster(ctx, ace, "I")
+	require.NoError(t, err)
+	require.Equal(t, []string{cole}, blocked)
+}
+
+func TestPlayerStats(t *testing.T) {
+	p, suffix := pgtest.Open(t)
+	ctx := context.Background()
+	title := "test-" + suffix
+	ps := pgtest.Personas(t, p, suffix, "x", "y", "z")
+	text := "note"
+	for _, u := range []struct {
+		persona int64
+		value   string
+	}{{ps[0].ID, "5"}, {ps[0].ID, "2.5"}, {ps[1].ID, "9"}, {ps[2].ID, "7.5"}} {
+		require.NoError(t, p.UpdateStats(ctx, title, u.persona, []storage.StatUpdate{{Key: "kills", Value: u.value, Add: true}}))
+	}
+	require.NoError(t, p.UpdateStats(ctx, title, ps[0].ID,
+		[]storage.StatUpdate{{Key: "best", Value: "3", Text: &text}, {Key: "best", Value: "1"}}))
+
+	name, values, err := p.PersonaStats(ctx, title, ps[0].ID, []string{"kills", "best", "none"})
+	require.NoError(t, err)
+	require.Equal(t, ps[0].Name, name)
+	require.Equal(t, []storage.StatValue{{Key: "kills", Value: "7.5000", Rank: 2},
+		{Key: "best", Value: "1.0000", Text: "note", Rank: 1}, {Key: "none", Value: "0.0000"}}, values)
+
+	board, err := p.TopStats(ctx, title, "kills", 2, 5, []string{"best"})
+	require.NoError(t, err)
+	require.Len(t, board, 2)
+	// x and z tie at 7.5 for second place; the lower persona ID comes first.
+	require.EqualValues(t, 2, board[0].Rank)
+	require.EqualValues(t, 2, board[1].Rank)
+	require.Equal(t, ps[0].ID, board[0].PersonaID)
+	require.Equal(t, "1.0000", board[0].Extra[0].Value)
+	require.Equal(t, "0.0000", board[1].Extra[0].Value)
+
+	// Stats stay per title.
+	_, values, err = p.PersonaStats(ctx, "other-"+suffix, ps[0].ID, []string{"kills"})
+	require.NoError(t, err)
+	require.Equal(t, "0.0000", values[0].Value)
+}
+
+func TestAccountProfile(t *testing.T) {
+	p, suffix := pgtest.Open(t)
+	ctx := context.Background()
+	pgtest.Personas(t, p, suffix)
+	acct, _, err := p.Account(ctx, "acct"+suffix)
+	require.NoError(t, err)
+	d, err := p.AccountProfile(ctx, acct.ID)
+	require.NoError(t, err)
+	require.Empty(t, d)
+	require.NoError(t, p.UpdateAccountProfile(ctx, acct.ID, "", map[string]string{"DOBDay": "1", "eaMailFlag": "1"}))
+	require.NoError(t, p.UpdateAccountProfile(ctx, acct.ID, suffix+"@example.com", map[string]string{"eaMailFlag": "0"}))
+	d, err = p.AccountProfile(ctx, acct.ID)
+	require.NoError(t, err)
+	require.Equal(t, "1", d["DOBDay"])
+	require.Equal(t, "0", d["eaMailFlag"])
+	a, _, _ := p.Account(ctx, "acct"+suffix)
+	require.Equal(t, suffix+"@example.com", a.Mail)
+}

@@ -168,7 +168,7 @@ func (m *messenger) queue(ctx context.Context, persona storage.Persona, f map[st
 		(kind != "C" && kind != "A") || strings.ContainsRune(subject, 0) {
 		return "user"
 	}
-	allowed, err := m.store.CanContact(ctx, gameKey, persona.Name, target.Name)
+	allowed, err := m.store.CanContact(ctx, persona.Name, target.Name)
 	if err != nil || !allowed {
 		return "user"
 	}
@@ -314,7 +314,7 @@ func (m *messenger) roster(ctx context.Context, c *aries.Client, id, self string
 		}
 	case "I":
 		if m.store != nil {
-			ignored, _ := m.store.Roster(ctx, gameKey, self, "I")
+			ignored, _ := m.store.Roster(ctx, self, "I")
 			for _, name := range ignored {
 				if p, ok := m.target(ctx, name); ok {
 					roster = append(roster, storage.TSFPBuddy{Persona: p})
@@ -386,7 +386,7 @@ func (m *messenger) block(ctx context.Context, self storage.Persona, name, tag s
 			}
 		}
 	}
-	changed, err := m.store.ChangeBuddy(ctx, gameKey, self.Name, other.Name, operation)
+	changed, err := m.store.ChangeBuddy(ctx, self.Name, other.Name, operation)
 	if err != nil || !changed {
 		return "user"
 	}

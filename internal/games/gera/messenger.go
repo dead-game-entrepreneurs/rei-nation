@@ -51,7 +51,7 @@ var presenceKeys = []string{"SHOW", "STAT", "PROD", "ATTR", "SESS", "TITL", "TII
 type socialStore interface {
 	storage.FriendStore
 	SearchPersonas(context.Context, string, int) ([]string, error)
-	ChangeBuddy(context.Context, string, string, string, string) (bool, error)
+	ChangeBuddy(context.Context, string, string, string) (bool, error)
 	QueueMail(context.Context, string, storage.Mail) (storage.Mail, bool, error)
 	Mailbox(context.Context, string, string) ([]storage.Mail, error)
 	AckMail(context.Context, string, string, int64) error
@@ -315,7 +315,7 @@ func (h *messenger) presencePacket(name string, fields map[string]string) aries.
 
 // notifyPresence pushes a persona's presence to its online accepted friends.
 func (h *messenger) notifyPresence(ctx context.Context, name string, fields map[string]string) {
-	friends, err := h.srv.social.Friends(ctx, gameKey, name)
+	friends, err := h.srv.social.Friends(ctx, name)
 	if err != nil {
 		h.srv.opts.Log.Error("messenger roster read failed", "error", err)
 		return
@@ -389,7 +389,7 @@ func (h *messenger) roster(ctx context.Context, c *aries.Client, m fesl.Message,
 	list, _ := m.GetFold("list")
 	if list == "" || strings.EqualFold(list, "B") {
 		var err error
-		friends, err = h.srv.social.Friends(ctx, gameKey, p.id.personaName)
+		friends, err = h.srv.social.Friends(ctx, p.id.personaName)
 		if err != nil {
 			h.srv.opts.Log.Error("messenger roster read failed", "conn", c.ID(), "error", err)
 		}
@@ -455,7 +455,7 @@ func (h *messenger) friend(ctx context.Context, self string, m fesl.Message) (st
 
 // state is self's roster state for other, or 0 when there is none.
 func (h *messenger) state(ctx context.Context, self, other string) storage.FriendState {
-	friends, err := h.srv.social.Friends(ctx, gameKey, self)
+	friends, err := h.srv.social.Friends(ctx, self)
 	if err != nil {
 		h.srv.opts.Log.Error("messenger roster read failed", "error", err)
 	}
@@ -483,7 +483,7 @@ func (h *messenger) changeRoster(ctx context.Context, c *aries.Client, m fesl.Me
 	before := h.state(ctx, self.Name, other.Name)
 	switch {
 	case ignoreList && m.Service == "RADD":
-		if _, err := social.ChangeBuddy(ctx, gameKey, self.Name, other.Name, "block"); err != nil {
+		if _, err := social.ChangeBuddy(ctx, self.Name, other.Name, "block"); err != nil {
 			h.storeFailed(c, ack, err)
 			return
 		}
@@ -491,12 +491,12 @@ func (h *messenger) changeRoster(ctx context.Context, c *aries.Client, m fesl.Me
 			h.dropBoth(self, other)
 		}
 	case ignoreList && m.Service == "RDEL":
-		if _, err := social.ChangeBuddy(ctx, gameKey, self.Name, other.Name, "unblock"); err != nil {
+		if _, err := social.ChangeBuddy(ctx, self.Name, other.Name, "unblock"); err != nil {
 			h.storeFailed(c, ack, err)
 			return
 		}
 	case m.Service == "RADM" || m.Service == "RADD":
-		state, err := social.RequestFriend(ctx, gameKey, self.Name, other.Name)
+		state, err := social.RequestFriend(ctx, self.Name, other.Name)
 		if errors.Is(err, storage.ErrFriendUnavailable) {
 			ack(msgUser)
 			return
@@ -522,7 +522,7 @@ func (h *messenger) changeRoster(ctx context.Context, c *aries.Client, m fesl.Me
 	case m.Service == "RRSP":
 		answer, _ := m.GetFold("answ")
 		accept := strings.EqualFold(answer, "Y")
-		changed, err := social.AnswerFriend(ctx, gameKey, self.Name, other.Name, accept)
+		changed, err := social.AnswerFriend(ctx, self.Name, other.Name, accept)
 		if err != nil {
 			h.storeFailed(c, ack, err)
 			return
@@ -540,7 +540,7 @@ func (h *messenger) changeRoster(ctx context.Context, c *aries.Client, m fesl.Me
 			h.dropBoth(self, other)
 		}
 	default: // RDEL or RDEM on the buddy list
-		changed, err := social.ChangeBuddy(ctx, gameKey, self.Name, other.Name, "remove")
+		changed, err := social.ChangeBuddy(ctx, self.Name, other.Name, "remove")
 		if err != nil {
 			h.storeFailed(c, ack, err)
 			return

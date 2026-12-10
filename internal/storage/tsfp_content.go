@@ -9,53 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const tsfpSchema = `
-CREATE TABLE IF NOT EXISTS eanation.tsfp_maps (
-	id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-	owner integer NOT NULL REFERENCES eanation.personas(id),
-	name_key text NOT NULL UNIQUE,
-	digest bytea NOT NULL UNIQUE,
-	content bytea NOT NULL,
-	metadata jsonb NOT NULL,
-	created_at timestamptz NOT NULL DEFAULT now(),
-	downloads integer NOT NULL DEFAULT 0,
-	rating_sum integer NOT NULL DEFAULT 0,
-	reviews integer NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS eanation.tsfp_map_reviews (
-	map_id integer NOT NULL REFERENCES eanation.tsfp_maps(id) ON DELETE CASCADE,
-	voter integer NOT NULL REFERENCES eanation.personas(id),
-	rating integer NOT NULL CHECK (rating BETWEEN 0 AND 5),
-	PRIMARY KEY (map_id,voter)
-);
-CREATE TABLE IF NOT EXISTS eanation.tsfp_feedback (
-	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-	reporter integer NOT NULL REFERENCES eanation.personas(id),
-	target_type integer NOT NULL CHECK (target_type IN (1,3)),
-	target integer NOT NULL,
-	reason integer NOT NULL,
-	detail text NOT NULL,
-	message text NOT NULL,
-	created_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE TABLE IF NOT EXISTS eanation.tsfp_stats (
-	persona integer NOT NULL REFERENCES eanation.personas(id),
-	key text NOT NULL,
-	value numeric(28,4) NOT NULL,
-	detail text NOT NULL DEFAULT '',
-	PRIMARY KEY (persona,key)
-);
-CREATE INDEX IF NOT EXISTS tsfp_stats_rank ON eanation.tsfp_stats (key,value DESC);
-CREATE TABLE IF NOT EXISTS eanation.tsfp_stat_receipts (
-	connection text NOT NULL,
-	code bigint NOT NULL,
-	digest bytea NOT NULL,
-	received_at timestamptz NOT NULL DEFAULT now(),
-	PRIMARY KEY (connection,code,digest)
-);
-CREATE INDEX IF NOT EXISTS tsfp_stat_receipts_expiry ON eanation.tsfp_stat_receipts (received_at);
-`
-
 type TSFPMapMeta struct {
 	Name, Creator, Version, ShortDescription, LongDescription, Locale, FormatType, IconID string
 	Attributes                                                                            [][2]string
