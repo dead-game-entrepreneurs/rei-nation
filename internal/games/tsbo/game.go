@@ -37,7 +37,7 @@ func Definition() title.Definition {
 		Services: title.Services{Demangler: true},
 		New: func(env title.Env) title.Runtime {
 			l := &lobby{env: env, players: make(map[*aries.Client]*player), online: make(map[string]*player),
-				rooms: initialRooms()}
+				rooms: initialRooms(), sessions: make(map[string]*peerSession)}
 			l.accounts, _ = env.Store.(storage.AccountManagementStore)
 			if env.Demangler != nil {
 				l.demangler = env.Demangler
@@ -60,10 +60,12 @@ type sessionDemangler interface {
 type lobby struct {
 	env title.Env
 	// mu guards players, online, rooms and every player's lobby fields.
-	mu        sync.Mutex
-	players   map[*aries.Client]*player
-	online    map[string]*player // by lowercased persona
-	rooms     []*room
+	mu      sync.Mutex
+	players map[*aries.Client]*player
+	online  map[string]*player // by lowercased persona
+	rooms   []*room
+	// sessions holds each persona's latest handoff, which outlives its lobby socket.
+	sessions  map[string]*peerSession
 	demangler sessionDemangler
 	relay     *relay
 	accounts  storage.AccountManagementStore
@@ -80,7 +82,6 @@ type player struct {
 	auxi      string
 	reported  netip.Addr
 	pending   challenge
-	session   *peerSession
 }
 
 func (l *lobby) Services() []service.Runner {
@@ -259,6 +260,10 @@ func (l *lobby) authenticate(ctx context.Context, p *player, f map[string]string
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// A sign-in that another connection replaced while storage ran must not close it in turn.
+	if p.client.Closed() {
+		return
+	}
 	if p.account.ID != 0 && p.account.ID != a.ID {
 		p.client.Send(aries.Reply("authpass", nil))
 		return
@@ -363,6 +368,9 @@ func (l *lobby) selectPersona(ctx context.Context, p *player, f map[string]strin
 func (l *lobby) enterLobby(p *player, persona storage.Persona) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if p.client.Closed() {
+		return
+	}
 	if p.persona != "" && !strings.EqualFold(p.persona, persona.Name) {
 		l.leave(p)
 		if key := strings.ToLower(p.persona); l.online[key] == p {

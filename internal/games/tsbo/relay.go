@@ -18,6 +18,10 @@ const (
 	maxPairs  = 128
 )
 
+// forcedDirectTarget is TEST-NET-1, so a forced relay's direct attempt fails
+// without reaching any host.
+const forcedDirectTarget = "192.0.2.1"
+
 // relay forwards a pair's datagrams by source address. The game sends no
 // lobby identity, so each public address belongs to one pair at a time.
 type relay struct {
@@ -68,10 +72,9 @@ func (r *relay) admit(host, guest netip.Addr) (release func(), refused bool) {
 	}
 	for _, ip := range []netip.Addr{host, guest} {
 		if p := r.pairs[ip]; p != nil {
-			// A console starting over ends its old pair; one still carrying
-			// another console's traffic keeps the address.
-			if p.address != [2]netip.Addr{host, guest} && p.address != [2]netip.Addr{guest, host} &&
-				now.Sub(p.active) < time.Minute {
+			// The lobby already released these Sims' own pairs, so a pair active
+			// in the last minute belongs to another console on the same address.
+			if now.Sub(p.active) < time.Minute {
 				return nil, true
 			}
 			r.drop(p)
@@ -81,7 +84,9 @@ func (r *relay) admit(host, guest netip.Addr) (release func(), refused bool) {
 		return nil, true
 	}
 	// The fallback starts within 160 s of +ses; traffic extends the hold.
-	p := &relayPair{address: [2]netip.Addr{host, guest}, expires: now.Add(5 * time.Minute), ends: now.Add(6 * time.Hour)}
+	// Admission counts as activity, so the direct attempt keeps its pair.
+	p := &relayPair{address: [2]netip.Addr{host, guest}, active: now, expires: now.Add(5 * time.Minute),
+		ends: now.Add(6 * time.Hour)}
 	r.pairs[host], r.pairs[guest] = p, p
 	return sync.OnceFunc(func() {
 		r.mu.Lock()

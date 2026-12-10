@@ -72,20 +72,23 @@ shared demangler under the host persona:
 | `REI_NATION_RELAY` | `+ses` address (10 s direct attempt) | Demangler `success` |
 | --- | --- | --- |
 | `auto` | the other console | the relay, UDP 10901, when both lobby connections come from distinct public IPv4 addresses and the relay has room; otherwise the other console's probed endpoint |
-| `always` | this server, so the direct attempt fails | the relay whenever the two addresses differ |
+| `always` | `192.0.2.1` (TEST-NET-1), so the direct attempt fails | the relay whenever the two addresses differ |
 | `off` | the other console | the other console's probed endpoint (hole punching) |
 
 The relay uses the demangler's `AdmitVia` option, which tells both consoles to
 connect to the relay instead of to each other once both have probed. It then
 forwards by source address on UDP 10901 (game) and UDP 6000 (voice, since
 `peip` returns the relay address). One public address belongs to one relay pair
-at a time. A console that starts a new session releases its old pair, and an
-idle pair yields its address after a minute. Holds end 5 minutes after `+ses`
-without traffic, 10 minutes after the last datagram, or after 6 hours.
+at a time. The lobby keeps each persona's latest handoff after its lobby socket
+closes; a new `chal` from either Sim releases that handoff's demangler and relay
+holds first, so the demangler takes fresh probes. A pair admitted or carrying
+traffic in the last minute keeps its addresses against other consoles; after
+that it yields. Holds end 5 minutes after `+ses` without traffic, 10 minutes
+after the last datagram, or after 6 hours.
 
-Under `always`, the guest's direct attempt reaches this server's UDP 3658. If
-NASCAR 04 is enabled, its race relay receives those datagrams and drops them,
-because the address is not in a NASCAR pair.
+Under `always`, `+ses` sends the direct attempt to the unrouted TEST-NET-1
+address rather than this server. The server's UDP 3658 can carry NASCAR's race
+relay, which pins the first unknown endpoint from a pair's address.
 
 Inferred, not observed: that CommSRP in listen mode sends to the address it was
 given, so the relay learns the host's endpoint (ProtoMangle hole punching

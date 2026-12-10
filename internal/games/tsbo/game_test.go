@@ -2,6 +2,7 @@ package tsbo
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -182,10 +183,16 @@ func lookup(d *demangler.Service, source, session string) string {
 
 func probe(t *testing.T, d *demangler.Service, source, session string) {
 	t.Helper()
+	probeFrom(t, d, source, 3658, session)
+}
+
+// probeFrom probes from a NAT-mapped port, as a console behind a router would.
+func probeFrom(t *testing.T, d *demangler.Service, source string, port uint16, session string) {
+	t.Helper()
 	_, tag, ok := strings.Cut(lookup(d, source, session), "tag-0=")
 	require.True(t, ok, "%s was not admitted under %q", source, session)
 	tag, _, _ = strings.Cut(tag, "\n")
-	d.Probe(netip.MustParseAddrPort(source+":3658"), []byte("sourceIP=192.168.1.20\r\nsourcePort=3658\r\ntag="+tag+"\r\n"))
+	d.Probe(netip.AddrPortFrom(netip.MustParseAddr(source), port), []byte("sourceIP=192.168.1.20\r\nsourcePort=3658\r\ntag="+tag+"\r\n"))
 }
 
 func TestLobbyFlowHandsOffSession(t *testing.T) {
@@ -245,13 +252,48 @@ func TestForcedRelayRoutesTheFallback(t *testing.T) {
 	}
 	guest.send("chal", map[string]string{"PERS": "Nina"})
 	host.send("chal", map[string]string{"HOST": "1", "KIND": "0", "PERS": "Dina"})
-	// The direct attempt goes to this server, so the client falls back to ProtoMangle.
-	host.expect("+ses", map[string]string{"SELF": "Nina", "ADDR": "127.0.0.1"})
-	guest.expect("+ses", map[string]string{"SELF": "Dina", "FROM": "127.0.0.1"})
+	// The direct attempt goes to TEST-NET-1, never to this server's UDP 3658,
+	// where NASCAR's race relay could pin it into a pair from the same address.
+	host.expect("+ses", map[string]string{"SELF": "Nina", "ADDR": "192.0.2.1"})
+	guest.expect("+ses", map[string]string{"SELF": "Dina", "FROM": "192.0.2.1"})
 	probe(t, d, "127.0.0.2", "nina")
 	probe(t, d, "127.0.0.3", "nina")
 	require.Equal(t, "status=success\npeerIP=127.0.0.1\npeerPort=10901\n", lookup(d, "127.0.0.3", "nina"),
 		"the demangler did not send the guest to the relay")
+}
+
+func TestRehandoffAfterReconnectDropsStaleEndpoints(t *testing.T) {
+	addr, d := startLobby(t, "off")
+	sessionWith := func(hostPort, guestPort uint16, suffix string) {
+		host, guest := dialFrom(t, addr, "127.0.0.2"), dialFrom(t, addr, "127.0.0.3")
+		for i, c := range []testClient{host, guest} {
+			name := []string{"Lilith", "Circe"}[i]
+			if suffix == "" {
+				signIn(t, c, strings.ToLower(name)+"-acct", name)
+			} else {
+				c.send("auth", map[string]string{"NAME": strings.ToLower(name) + "-acct", "PASS": testPassword})
+				c.expect("auth", nil)
+				c.send("pers", map[string]string{"PERS": name})
+				c.expect("pers", map[string]string{"PERS": name})
+			}
+			c.send("move", map[string]string{"NAME": "Veronaville"})
+			c.expect("move", map[string]string{"NAME": "Veronaville"})
+		}
+		// A bad KIND is ignored; the retail KIND=0 pairs.
+		host.send("chal", map[string]string{"HOST": "1", "KIND": strings.Repeat("9", 4096), "PERS": "Circe"})
+		guest.send("chal", map[string]string{"PERS": "Lilith"})
+		host.send("chal", map[string]string{"HOST": "1", "KIND": "0", "PERS": "Circe"})
+		require.Equal(t, "0", host.expect("+ses", map[string]string{"SELF": "Lilith"})["KIND"])
+		probeFrom(t, d, "127.0.0.2", hostPort, "Lilith")
+		probeFrom(t, d, "127.0.0.3", guestPort, "Lilith")
+		require.Equal(t, fmt.Sprintf("status=success\npeerIP=127.0.0.3\npeerPort=%d\n", guestPort),
+			lookup(d, "127.0.0.2", "Lilith"), "lookup %s", suffix)
+		host.c.Close()
+		guest.c.Close()
+	}
+	sessionWith(41000, 42000, "")
+	// Both lobby sockets closed; a new handoff must not keep the old NAT ports.
+	sessionWith(41001, 42001, "again")
 }
 
 func TestRelayForwardsGameAndVoiceByAddress(t *testing.T) {
@@ -268,7 +310,11 @@ func TestRelayForwardsGameAndVoiceByAddress(t *testing.T) {
 	release, refused := r.admit(addr(host).Addr(), addr(guest).Addr())
 	require.NotNil(t, release)
 	require.False(t, refused)
-	// An idle reservation yields to a new pair; one carrying traffic does not.
+	// A fresh reservation holds its addresses through the direct attempt.
+	_, refused = r.admit(addr(host).Addr(), netip.MustParseAddr("127.0.0.4"))
+	require.True(t, refused, "a new reservation lost its address")
+	// After an idle minute it yields, even to a pair with the same addresses.
+	r.pairs[addr(host).Addr()].active = time.Now().Add(-2 * time.Minute)
 	other, _ := r.admit(addr(host).Addr(), netip.MustParseAddr("127.0.0.4"))
 	require.NotNil(t, other, "an idle reservation kept its address")
 	other()

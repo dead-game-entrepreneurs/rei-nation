@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"log/slog"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -37,8 +38,16 @@ type challenge struct {
 
 // peerSession is one +ses handoff and the demangler and relay holds it took.
 type peerSession struct {
-	release []func()
+	personas [2]string // lowercased host and guest
+	started  time.Time
+	release  []func()
 }
+
+// sessionLifetime bounds how long an unreplaced handoff keeps its holds.
+const sessionLifetime = 6 * time.Hour
+
+// kindValue matches the KIND the client sends with HOST=1; breakin-in saw only 0.
+var kindValue = regexp.MustCompile(`^[0-9]{0,4}$`)
 
 // lobbyEvent carries what handleLobby logs after the lobby lock is released.
 type lobbyEvent struct {
@@ -229,7 +238,7 @@ func (l *lobby) challenge(p *player, f map[string]string) lobbyEvent {
 	p.pending = challenge{}
 	target := nameValue(f["PERS"])
 	to := l.online[strings.ToLower(target)]
-	if target == "*" || to == nil || to == p || p.room == nil || to.room != p.room {
+	if target == "*" || to == nil || to == p || p.room == nil || to.room != p.room || !kindValue.MatchString(f["KIND"]) {
 		return lobbyEvent{}
 	}
 	p.pending = challenge{to: to, host: f["HOST"] == "1", kind: f["KIND"]}
@@ -249,15 +258,14 @@ func (l *lobby) challenge(p *player, f map[string]string) lobbyEvent {
 	return l.startSession(host, guest, kind)
 }
 
-func (l *lobby) endSession(p *player) {
-	if s := p.session; s != nil {
-		for _, release := range s.release {
-			release()
-		}
-		for _, q := range l.players {
-			if q.session == s {
-				q.session = nil
-			}
+// endSession releases s's holds and forgets it for both personas.
+func (l *lobby) endSession(s *peerSession) {
+	for _, release := range s.release {
+		release()
+	}
+	for _, name := range s.personas {
+		if l.sessions[name] == s {
+			delete(l.sessions, name)
 		}
 	}
 }
@@ -265,11 +273,18 @@ func (l *lobby) endSession(p *player) {
 // startSession sends +ses to both Sims. The client tries the +ses address for
 // 10 s, then asks the demangler, whose answer may point at the relay.
 func (l *lobby) startSession(host, guest *player, kind string) lobbyEvent {
-	l.endSession(host)
-	l.endSession(guest)
+	now := time.Now()
+	// Release both Sims' earlier handoffs, even from closed lobby sockets, so
+	// the demangler and relay start fresh for this pair.
+	for name, s := range l.sessions {
+		if name == strings.ToLower(host.persona) || name == strings.ToLower(guest.persona) ||
+			now.Sub(s.started) > sessionLifetime {
+			l.endSession(s)
+		}
+	}
 	hostIP, guestIP := host.client.Addr(), guest.client.Addr()
 	event := lobbyEvent{started: true, host: host.client.ID(), guest: guest.client.ID(), route: "protomangle"}
-	s := &peerSession{}
+	s := &peerSession{personas: [2]string{strings.ToLower(host.persona), strings.ToLower(guest.persona)}, started: now}
 	var via netip.AddrPort
 	if release, refused := l.relay.admit(hostIP, guestIP); release != nil {
 		s.release = append(s.release, release)
@@ -277,7 +292,6 @@ func (l *lobby) startSession(host, guest *player, kind string) lobbyEvent {
 	} else {
 		event.relayRefused = refused
 	}
-	now := time.Now()
 	if l.demangler != nil {
 		// The game names its ProtoMangle session after the host persona.
 		expires := now.Add(5 * time.Minute)
@@ -291,7 +305,7 @@ func (l *lobby) startSession(host, guest *player, kind string) lobbyEvent {
 		s.release = append(s.release, release)
 		event.refusedPair = !ok
 	}
-	host.session, guest.session = s, s
+	l.sessions[s.personas[0]], l.sessions[s.personas[1]] = s, s
 	var random [4]byte
 	rand.Read(random[:])
 	seed := strconv.FormatUint(uint64(binary.BigEndian.Uint32(random[:])%2147483647)+1, 10)
@@ -301,8 +315,9 @@ func (l *lobby) startSession(host, guest *player, kind string) lobbyEvent {
 		address := other.client.Addr().String()
 		switch {
 		case via.IsValid() && l.relay.forced():
-			// Forced relay sends the direct attempt to this server, where it fails.
-			address = l.env.PublicIP.String()
+			// Forced relay aims the direct attempt at an unrouted address (RFC 5737),
+			// not this server, whose UDP 3658 may carry NASCAR's race relay.
+			address = forcedDirectTarget
 		case hostIP == guestIP && other.reported.IsValid():
 			address = other.reported.String()
 		}
