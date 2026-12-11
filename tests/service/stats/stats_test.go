@@ -97,12 +97,10 @@ func TestEveryTitleAppearsWithNobodyOnline(t *testing.T) {
 			require.Equal(t, "waiting", l.State)
 		}
 	}
-	// The fixed rooms are visible while empty; Theater lists no games.
-	require.Len(t, doc.Games[0].Lobbies, 4)
-	require.Empty(t, doc.Games[1].Lobbies)
-	require.Empty(t, doc.Games[2].Lobbies)
-	require.Len(t, doc.Games[3].Lobbies, 5)
-	require.Equal(t, "Veronaville", doc.Games[3].Lobbies[0].Attributes["neighborhood"])
+	// Empty fixed rooms are not listed (docs/stats-api.md); Theater lists no games.
+	for _, g := range doc.Games {
+		require.Empty(t, g.Lobbies, g.Slug)
+	}
 
 	// A title without a reporter is still listed.
 	doc, _ = statstest.Document(t, stats.Title{Slug: "quiet", Name: "Quiet", Platform: "PS2"})
@@ -195,13 +193,13 @@ func TestStatsCountPlayersAndRacesWithoutNames(t *testing.T) {
 	require.Eventually(t, func() bool {
 		doc, _ := fetch(t, list)
 		g := doc.Games[0]
-		return len(g.Lobbies) == 5 && g.Lobbies[4].State == "playing" && g.PlayersOnline == 2 && g.PlayersInLobbies == 2
+		return len(g.Lobbies) == 1 && g.Lobbies[0].State == "playing" && g.PlayersOnline == 2 && g.PlayersInLobbies == 2
 	}, 3*time.Second, 20*time.Millisecond, "the created room should close and the race stay listed")
 
 	// A driver back in the lobby ends the race.
 	back := enter(t, nascartest.Dial(t, addr), accounts[0], personas[0], nascartest.EncodePassword(t, "synthetic"), false)
 	doc, afterBody := fetch(t, list)
-	require.Len(t, doc.Games[0].Lobbies, 4)
+	require.Empty(t, doc.Games[0].Lobbies)
 	require.Equal(t, 1, doc.Games[0].PlayersOnline)
 	require.Zero(t, doc.Games[0].PlayersInLobbies)
 	// It stays over when that later socket closes too.
@@ -210,7 +208,7 @@ func TestStatsCountPlayersAndRacesWithoutNames(t *testing.T) {
 		doc, _ = fetch(t, list)
 		return doc.Games[0].PlayersOnline == 0
 	}, 3*time.Second, 20*time.Millisecond)
-	require.Len(t, doc.Games[0].Lobbies, 4)
+	require.Empty(t, doc.Games[0].Lobbies)
 
 	private := append(append(append([]string{roomName, proposal, "127.0.0.1"}, accounts...), personas...), mails...)
 	for _, b := range [][]byte{body, raceBody, afterBody} {
