@@ -188,8 +188,8 @@ The Sims Bustin' Out:
 | Field | Value | Evidence |
 | --- | --- | --- |
 | `players_online` | Live sessions, one per persona with a lobby socket, plus both Sims of each visit in progress | Seen on PCSX2: both clients close their lobby sockets before the visit starts. |
-| `players_in_lobbies` | Of those, personas in a neighbourhood room or on a visit | Server state. |
-| Rooms | `room-<id>`, `waiting`, members, 24, attribute `neighborhood` (`Veronaville`, `Strangetown`, `Pleasantview`, `Belladonna Cove`, `Riverblossom Hills`) | Breakin-in's five fixed rooms, listed only while a Sim is in one; the client cannot create rooms, so these names are never a player's. |
+| `players_in_lobbies` | Of those, personas on a visit | Server state. |
+| Rooms | Not listed: Breakin-in's five neighbourhood rooms are chat, so Sims in them count as online only ([contract](../../stats-api.md)) | Server state. |
 | Visits | `visit-<n>`, `playing`, 2 of 2, `game_type` `Visit`, `started_at` at the `+ses` handoff | Seen on PCSX2: an invitation pairs two Sims for one visit. |
 | Visit `attributes` | `kind`: the raw `KIND` the inviting Sim sent with `HOST=1` | Only `0` has been seen (in breakin-in and on PCSX2); its meaning is unknown, so it stays raw. |
 

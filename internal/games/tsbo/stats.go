@@ -8,29 +8,18 @@ import (
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/service/stats"
 )
 
-// Stats reports the neighbourhood rooms and live visits for the public stats
-// document. A console signs in as one persona, so sessions are counted by
+// Stats reports live visits for the public stats document; the neighbourhood
+// rooms are chat. A console signs in as one persona, so sessions are counted by
 // persona; both Sims close their lobby sockets for a visit, so a visit's Sims
 // count as online. See docs/games/tsbo/online-map.md#stats.
 func (l *lobby) Stats(now time.Time) stats.Snapshot {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	online, busy := make(map[string]bool), make(map[string]bool)
-	for key, p := range l.online {
-		online[key] = true
-		if p.room != nil {
-			busy[key] = true
-		}
+	for key := range l.online {
+		online[key] = true // the neighbourhood rooms are chat; visits are games
 	}
 	var snap stats.Snapshot
-	for _, r := range l.rooms {
-		if len(r.members) == 0 {
-			continue // fixed rooms count only while in use (docs/stats-api.md)
-		}
-		// The neighbourhood names are breakin-in's fixed rooms; players cannot name rooms.
-		snap.Lobbies = append(snap.Lobbies, stats.Lobby{ID: "room-" + strconv.Itoa(r.id), Players: len(r.members),
-			MaxPlayers: r.limit, Attributes: map[string]any{"neighborhood": r.name}})
-	}
 	var visits []*peerSession
 	for _, s := range l.sessions {
 		if !slices.Contains(visits, s) && visiting(s, now) {
