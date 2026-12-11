@@ -39,6 +39,9 @@ func (l *lobby) Stats(now time.Time) stats.Snapshot {
 	}
 	slices.SortFunc(rooms, func(a, b *room) int { return a.id - b.id })
 	for _, r := range rooms {
+		if r.permanent && len(r.members) == 0 {
+			continue // fixed rooms count only while in use (docs/stats-api.md)
+		}
 		// Room names are omitted: players name the rooms they create.
 		snap.Lobbies = append(snap.Lobbies, stats.Lobby{ID: "room-" + strconv.Itoa(r.id), Players: len(r.members),
 			MaxPlayers: r.limit, Attributes: map[string]any{"player_created": !r.permanent}})

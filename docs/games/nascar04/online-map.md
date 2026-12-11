@@ -72,7 +72,7 @@ NASCAR 04, and the evidence for each value:
 | --- | --- | --- |
 | `players_online` | Live sessions, one per persona with a lobby socket, an authenticated Messenger socket or a seat in a race in progress (a console signs in as one persona, so its sockets count once) | Observed: the game closes its lobby socket while racing and keeps Messenger. |
 | `players_in_lobbies` | Of those, personas in a room or in a race in progress | Server state. |
-| Rooms | `room-<id>`, `waiting`, members, the room's limit (50 for the four regional rooms, or the creator's `MAX`) | Server state; the room browser lists every room, empty ones included. |
+| Rooms | `room-<id>`, `waiting`, members, the room's limit (50 for the four regional rooms, or the creator's `MAX`); a regional room only while someone is in it | Server state. The room browser lists every room, empty ones included, but the document counts rooms in use ([contract](../../stats-api.md)). |
 | Room `attributes` | `player_created`: `true` for a room a player created with `room` | Server state. Room names are left out: players choose them. |
 | Races | `race-<n>`, `playing`, 2 of 2, `game_type` `Head-to-head`, `started_at` at the `+ses` handoff | Observed: `+ses` pairs two drivers (`P1`, `P2`; `P3` and `P4` stay empty), tested in game. |
 

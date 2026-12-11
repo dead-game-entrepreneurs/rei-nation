@@ -24,6 +24,9 @@ func (l *lobby) Stats(now time.Time) stats.Snapshot {
 	}
 	var snap stats.Snapshot
 	for _, r := range l.rooms {
+		if len(r.members) == 0 {
+			continue // fixed rooms count only while in use (docs/stats-api.md)
+		}
 		// The neighbourhood names are breakin-in's fixed rooms; players cannot name rooms.
 		snap.Lobbies = append(snap.Lobbies, stats.Lobby{ID: "room-" + strconv.Itoa(r.id), Players: len(r.members),
 			MaxPlayers: r.limit, Attributes: map[string]any{"neighborhood": r.name}})
