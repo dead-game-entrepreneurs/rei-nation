@@ -148,14 +148,8 @@ func TestStatsCountPlayersAndRacesWithoutNames(t *testing.T) {
 	doc, body := fetch(t, list)
 	nascar := doc.Games[0]
 	require.Equal(t, 2, nascar.PlayersOnline)
-	require.Equal(t, 2, nascar.PlayersInLobbies)
-	created := nascar.Lobbies[len(nascar.Lobbies)-1]
-	require.Equal(t, "room-"+ident, created.ID)
-	require.Equal(t, 2, created.Players)
-	require.Equal(t, 8, *created.MaxPlayers)
-	require.Equal(t, true, created.Attributes["player_created"])
-	require.Nil(t, created.GameType)
-	require.Nil(t, created.StartedAt)
+	require.Zero(t, nascar.PlayersInLobbies, "drivers in a room are only online")
+	require.Empty(t, nascar.Lobbies, "rooms are chat; races are the games")
 
 	host.Send("chal", map[string]string{"PERS": personas[1], "HOST": "1"})
 	host.Expect("chal", nil)

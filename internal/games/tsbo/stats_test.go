@@ -46,12 +46,8 @@ func TestStatsReportRoomsAndVisitsWithoutNames(t *testing.T) {
 	}
 	g, inRoom := snapshot()
 	require.Equal(t, 2, g.PlayersOnline)
-	require.Equal(t, 2, g.PlayersInLobbies)
-	require.Len(t, g.Lobbies, 1, "empty neighborhoods are not listed")
-	require.Equal(t, "room-2", g.Lobbies[0].ID)
-	require.Equal(t, 2, g.Lobbies[0].Players)
-	require.Equal(t, 24, *g.Lobbies[0].MaxPlayers)
-	require.Equal(t, "Strangetown", g.Lobbies[0].Attributes["neighborhood"])
+	require.Zero(t, g.PlayersInLobbies, "Sims in a neighborhood room are only online")
+	require.Empty(t, g.Lobbies, "neighborhood rooms are chat, not games")
 
 	host.send("chal", map[string]string{"HOST": "1", "KIND": "0", "PERS": "Guestsim"})
 	guest.send("chal", map[string]string{"PERS": "Hostsim"})

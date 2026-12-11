@@ -54,8 +54,8 @@ repo keeps test fixtures) and validate responses against it in a test.
 | `games[]` | One entry per **enabled** title, in registration order, even with nobody online. ReOpenedSpy, which serves its whole catalog of GameSpy games, lists only games with players or servers right now. |
 | `slug`, `name`, `platform` | The title's slug, display name and platform as the README lists them. |
 | `players_online` | Players signed in to this title right now, counted as live sessions (one per connected client, so players sharing an anonymous account each count). A title that matches a different in-game "online" count states its rule in its Stats section. |
-| `players_in_lobbies` | Of those, how many are in a lobby, room or match. |
-| `lobbies[]` | Every open lobby, room or match players can see or are in. A room the server always provides (a fixed public room, channel or neighborhood) is listed only while someone is in it, so the list shows rooms in use, not the title's room directory. Lobbies and matches players host, and dedicated game servers, are listed while open even when empty. Empty array when none. |
+| `players_in_lobbies` | Of those, how many are in a game in `lobbies[]`: one someone is hosting, a match in progress or a game server. A player who is only signed in, browsing, or sitting in a chat room or the game's lobby counts as online only. |
+| `lobbies[]` | Every game players host or play: a hosted game waiting for players, a match in progress, or a dedicated game server, listed while open even when empty. Chat rooms and the game's lobby rooms, where players wait without hosting (fixed public rooms, channels, neighborhoods, the main lobby), are not listed. Empty array when none. |
 | `id` | Opaque string, stable for the lobby's lifetime (a counter is fine). Never derived from a name. |
 | `state` | `waiting` (forming, joinable or in a pre-game room) or `playing` (match started). |
 | `players` | Players currently in it. |
