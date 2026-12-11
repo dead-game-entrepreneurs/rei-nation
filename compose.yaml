@@ -1,8 +1,11 @@
 name: rei-nation
 
 services:
+  # The bundled database. COMPOSE_PROFILES=postgres (.env.example) enables it;
+  # leave the profile out to use REI_NATION_DATABASE_URL instead.
   postgres:
     image: postgres:18
+    profiles: [postgres]
     restart: unless-stopped
     environment:
       POSTGRES_DB: eanation
@@ -26,6 +29,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+        required: false
     environment:
       REI_NATION_GAMES: ${REI_NATION_GAMES:-nascar04,gera,tsfp,tsbo}
       REI_NATION_BIND: ${REI_NATION_BIND:-0.0.0.0}
@@ -39,6 +43,8 @@ services:
       REI_NATION_TSFP_RELAY_TOKENS: ${REI_NATION_TSFP_RELAY_TOKENS:-}
       REI_NATION_TSFP_RELAY_CONTROL_CERT: ${REI_NATION_TSFP_RELAY_CONTROL_CERT:-}
       REI_NATION_TSFP_RELAY_CONTROL_KEY: ${REI_NATION_TSFP_RELAY_CONTROL_KEY:-}
+      # Empty uses the bundled database on REI_NATION_PG_PORT.
+      REI_NATION_DATABASE_URL: ${REI_NATION_DATABASE_URL:-}
       REI_NATION_PG_PORT: ${REI_NATION_PG_PORT:-55434}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       REI_NATION_SMTP_ADDR: ${REI_NATION_SMTP_ADDR:-}
@@ -61,6 +67,18 @@ services:
       options:
         max-size: "${REI_NATION_LOG_MAX_SIZE:-10m}"
         max-file: "${REI_NATION_LOG_MAX_FILES:-3}"
+
+  # A throwaway client for dumps and restores against an external database
+  # (deploy/racknerd-*.sh, docs/deployment.md); it uses the server's own URL.
+  pg-client:
+    image: postgres:18
+    profiles: [pg-client]
+    network_mode: host
+    environment:
+      REI_NATION_DATABASE_URL: ${REI_NATION_DATABASE_URL:-}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    entrypoint: ["sh", "-c"]
+    command: ["exit 64"]
 
 volumes:
   postgres:

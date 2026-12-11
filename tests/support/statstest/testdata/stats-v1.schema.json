@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/dead-game-entrepreneurs/revival-stats/v1",
+  "title": "Revival stats API v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "service",
+    "generated_at",
+    "games"
+  ],
+  "properties": {
+    "schema": {
+      "const": "revival-stats/v1"
+    },
+    "service": {
+      "enum": [
+        "tubisoft",
+        "quetzal",
+        "angelware",
+        "rei-nation",
+        "sol",
+        "y2k"
+      ]
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "games": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "slug",
+          "name",
+          "platform",
+          "players_online",
+          "players_in_lobbies",
+          "lobbies"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "platform": {
+            "type": "string",
+            "minLength": 1
+          },
+          "players_online": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "players_in_lobbies": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lobbies": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "state",
+                "players",
+                "max_players",
+                "game_type",
+                "map",
+                "attributes",
+                "started_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "state": {
+                  "enum": [
+                    "waiting",
+                    "playing"
+                  ]
+                },
+                "players": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "max_players": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 1
+                },
+                "game_type": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "map": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "attributes": {
+                  "type": "object",
+                  "propertyNames": {
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  },
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  }
+                },
+                "started_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

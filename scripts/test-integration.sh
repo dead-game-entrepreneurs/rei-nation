@@ -20,6 +20,9 @@ export REI_NATION_TSFP_RELAY_IP=''
 export REI_NATION_HEALTH_PORT="${REI_NATION_TEST_HEALTH_PORT:-58088}"
 export REI_NATION_PG_PORT="${REI_NATION_TEST_PG_PORT:-55488}"
 export REI_NATION_IMAGE="$project:local"
+# The bundled database, as .env.example selects it; scripts/test-external-postgres.sh
+# covers the external mode.
+export COMPOSE_PROFILES=postgres REI_NATION_DATABASE_URL=''
 export POSTGRES_PASSWORD
 POSTGRES_PASSWORD="$(openssl rand -hex 24)"
 export REI_NATION_SMTP_ADDR='' REI_NATION_SMTP_FROM=''

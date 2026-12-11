@@ -14,11 +14,11 @@ one account per player.
 | `cmd/rei-nation` | Entry point; `definitions()` registers every title |
 | `cmd/rei-relay`, `cmd/tsfp-relay` | Remote relay nodes for GoldenEye and TSFP |
 | `internal/app` | `REI_NATION_*` configuration, title selection and port validation |
-| `internal/server` | Binds every listener, builds shared services and title runtimes, health endpoint |
+| `internal/server` | Binds every listener, builds shared services and title runtimes, health and stats endpoints |
 | `internal/service` | `Runner` and the UDP and HTTP serving loops |
-| `internal/service/<name>` | A shared service and its options (`demangler`, `presence`) |
+| `internal/service/<name>` | A shared service and its options (`demangler`, `presence`, `stats`) |
 | `internal/title` | `Definition`, `Services`, `Env` and `Runtime`: the contract between server and title |
-| `internal/game` | `game.Info`: a title's key and the ports it owns |
+| `internal/game` | `game.Info`: a title's key, display name, platform and the ports it owns |
 | `internal/games/<key>` | A title's handlers, wire field choices, rooms, social behavior, races and relay policy |
 | `internal/protocol/{aries,fesl,ssl2}` | Aries framing and TCP transport, FESL messages, the SSLv2 transport |
 | `internal/storage` | PostgreSQL queries, transactions and embedded migrations |
@@ -66,7 +66,8 @@ listeners by port, the shared services it asked for (`Demangler`) or that all
 titles get (`Presence`), and operator settings (relay mode and directories,
 the recovery mail sender). The returned `title.Runtime` is the main
 listener's `aries.Handler` plus `Services()`, the runners for its other
-listeners and timers.
+listeners and timers. A runtime that also implements `stats.Reporter` fills
+its entry in the public stats document ([stats](services/stats.md)).
 
 Titles depend on shared services through small consumer-side interfaces:
 GoldenEye's voice chat needs only `Admit`, NASCAR's race code needs `Admit`,
@@ -79,6 +80,7 @@ that needs different behavior gets an option, not a branch.
 | --- | --- |
 | Demangler (ProtoMangle, port 3658) | [services/demangler.md](services/demangler.md) |
 | Presence (Messenger presence across titles) | [services/presence.md](services/presence.md) |
+| Stats (the public `GET /api/v1/stats` document) | [services/stats.md](services/stats.md) |
 
 The [service index](services/README.md) lists which titles compose which
 service and what deliberately stays per title.
@@ -141,8 +143,9 @@ order in one transaction under an advisory lock and recorded in
 Migrations only move forward, and an older binary cannot start on a migrated
 database (its startup code still expects per-title social columns). Before
 upgrading, stop the running instance and take a consistent backup (for
-Compose, `docker compose exec -T postgres pg_dump -U eanation -Fc eanation >
-backup.dump`). To roll back, restore that backup before starting the previous
+Compose with the bundled database, `docker compose exec -T postgres pg_dump -U
+eanation -Fc eanation > backup.dump`; see [backup and
+restore](deployment.md#backup-and-restore) for an external one). To roll back, restore that backup before starting the previous
 binary.
 
 The shared ignore roster lists the first 100 blocks, the old per-title limit.
@@ -176,8 +179,9 @@ reset on restart.
 1. Record its disc serial, region, menu flows and protocol evidence under
    `docs/games/<key>/`, labelling what was observed in a retail run, read from
    client code, or is still a candidate.
-2. Create `internal/games/<key>` with `Definition()`: `game.Info` (a key and
-   ports no other title uses, added to [ports](ports.md)), the shared services it composes in
+2. Create `internal/games/<key>` with `Definition()`: `game.Info` (a key, the
+   README's name and platform, and ports no other title uses, added to
+   [ports](ports.md)), the shared services it composes in
    `title.Services`, `New`, and `Serve`/`Validate` if its transport or
    settings need them. Reuse `internal/protocol` codecs where the client's
    framing matches and keep field choices in the adapter.
@@ -188,17 +192,20 @@ reset on restart.
 4. Use the shared account, persona and friend storage. Per-title data gets
    its own tables or a `title` column in a new migration, and a store
    interface the title type-asserts from `env.Store`.
-5. Decide its relay: prefer adaptive relay when the client can retry after a
+5. Implement `stats.Reporter` on its runtime for the public stats document,
+   decoding game type, map and attributes only where its notes establish them,
+   and add a "Stats" section to its notes ([stats](services/stats.md)).
+6. Decide its relay: prefer adaptive relay when the client can retry after a
    direct failure, otherwise offer forced relay for Internet play, and
    document which routes were verified.
-6. Register it in `definitions()` in `cmd/rei-nation/main.go` and add its key
+7. Register it in `definitions()` in `cmd/rei-nation/main.go` and add its key
    to `defaultGames` in `internal/app` (every title runs by default), and add its
    settings to `.env.example`, `compose.yaml` and [deployment](deployment.md),
    with a DNS example in `configs/` using documentation addresses.
-7. Add its row to the [composition table](services/README.md#composition) and
+8. Add its row to the [composition table](services/README.md#composition) and
    the README supported-games, DNS and ports tables, and its status to the
    title's notes.
-8. Test it over the wire: in-package tests for handlers that need internals,
+9. Test it over the wire: in-package tests for handlers that need internals,
    and public-API suites under `tests/games/<key>`. Use synthetic accounts and
    frames.
 

@@ -5,10 +5,13 @@ package game
 // the demangler own their ports and are requested through title.Services.
 type Info struct {
 	// Key names the title in REI_NATION_GAMES, logs (`game`) and per-title storage.
-	Key     string
-	TCPPort uint16
-	AuxTCP  []uint16
-	UDP     []uint16
+	Key string
+	// Name and Platform are the README's display name and platform, used by
+	// the public stats document.
+	Name, Platform string
+	TCPPort        uint16
+	AuxTCP         []uint16
+	UDP            []uint16
 }
 
 // Ports lists every TCP port the title binds, the main listener first.

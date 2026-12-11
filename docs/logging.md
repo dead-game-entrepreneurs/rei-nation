@@ -24,7 +24,7 @@ level, and neither are Aries or FESL field values that could hold them.
 | `error` | A service failed or stopped: a listener died, the database was unreachable, a migration or startup step failed. |
 | `warn` | Something an operator should look at: a demangler or relay limit reached, a configuration problem found at runtime, a storage call that failed for one request. |
 | `info` | One line per meaningful event (below). Never one per frame. |
-| `debug` | Frame flows: every Aries frame header received and sent (`frame received`, `frame sent`: `tag`, `code` in hex, `size`), each FESL transaction (`fesl request`: `service`, `txn`), GoldenEye's per-request messenger, account and rank lines with their field names, and other per-request detail. Heartbeats the server sends are left out. |
+| `debug` | Frame flows: every Aries frame header received and sent (`frame received`, `frame sent`: `tag`, `code` in hex, `size`), each FESL transaction (`fesl request`: `service`, `txn`), GoldenEye's per-request messenger, account and rank lines with their field names, and other per-request detail, including each `/api/v1/stats` request (`stats document served`: `bytes`). Heartbeats the server sends are left out. |
 
 Events logged at `info`:
 

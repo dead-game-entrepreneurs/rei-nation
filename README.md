@@ -62,7 +62,9 @@ docker compose up -d --build --wait
 docker compose logs -f rei-nation
 ```
 
-Compose starts PostgreSQL and the server. The server uses host networking so it
+Compose starts PostgreSQL and the server; to use an existing PostgreSQL server
+instead, see [using an external PostgreSQL](docs/deployment.md#using-an-external-postgresql).
+The server uses host networking so it
 sees players' real addresses; set `REI_NATION_BIND` to the address it should
 listen on if the host has several. [Deployment](docs/deployment.md) covers the
 other settings, account recovery mail, relays, backups, upgrades and migrating
@@ -98,7 +100,10 @@ how to tell each port's traffic apart):
 | `tsbo` | 11100 (directory and lobby) | 10901 (relay), 6000 (relayed voice) |
 | shared | 3658 ([demangler](docs/services/demangler.md)), when `nascar04`, `gera` or `tsbo` is enabled | 3658 (demangler, and NASCAR guests' race traffic) |
 
-PostgreSQL and `/healthz` stay on loopback (ports 55434 and 8086).
+PostgreSQL and the health port stay on loopback (ports 55434 and 8086). The
+health port also serves [`/api/v1/stats`](docs/services/stats.md), a public,
+read-only document of players online and open rooms and matches per game, with
+no names or addresses, for a website to read over loopback.
 
 ### Relay
 
@@ -144,6 +149,7 @@ scripts/test-postgres -race ./...   # adds the PostgreSQL-backed tests
 python3 tools/publication_audit.py --git
 python3 -m unittest discover -s tools -p 'test_*.py'
 scripts/test-integration.sh         # the real Compose stack; needs a local Go with cgo
+scripts/test-external-postgres.sh   # the stack against an external PostgreSQL
 ```
 
 The race detector needs cgo, which the default image lacks: use
@@ -153,11 +159,17 @@ staged files, so `git add` new files before running it.
 runs NASCAR's and TSFP's flows against its listeners and PostgreSQL;
 `REI_NATION_TEST_BIND`, `REI_NATION_TEST_PG_PORT` and
 `REI_NATION_TEST_HEALTH_PORT` move it if the defaults are taken.
+`scripts/test-external-postgres.sh` starts the stack without its bundled
+database against a separate PostgreSQL container and checks the stats
+endpoint and the external dump and restore (`REI_NATION_TEST_EXTERNAL_BIND`,
+`REI_NATION_TEST_EXTERNAL_PG_PORT` and `REI_NATION_TEST_EXTERNAL_HEALTH_PORT`
+move it).
 
 Tests use testify. Suites that test a package through its public API live in
 `tests/`; unit tests of internals sit next to the code. CI ("Test and audit")
 runs formatting, vet, the race-detector suite against PostgreSQL, the
-publication audit, and the Compose stack with the integration tests. A push to
+publication audit, the Compose stack with the integration tests, and the
+stack against an external PostgreSQL. A push to
 `main` that passes it is deployed automatically, which restarts the server
 ([automatic deployment](docs/deployment.md#automatic-deployment)). Pull
 requests are reviewed by CodeRabbit (`.coderabbit.yaml`); [AGENTS.md](AGENTS.md)

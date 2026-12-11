@@ -179,3 +179,22 @@ relay selection through the lobby under `auto`.
 
 Synthetic only: relay forwarding for voice, and `auto` relay between two
 different public addresses (the direct attempt failing across the Internet).
+
+## Stats
+
+What the public stats document ([stats](../../services/stats.md)) reports for
+The Sims Bustin' Out:
+
+| Field | Value | Evidence |
+| --- | --- | --- |
+| `players_online` | Live sessions, one per persona with a lobby socket, plus both Sims of each visit in progress | Seen on PCSX2: both clients close their lobby sockets before the visit starts. |
+| `players_in_lobbies` | Of those, personas in a neighbourhood room or on a visit | Server state. |
+| Rooms | `room-<id>`, `waiting`, members, 24, attribute `neighborhood` (`Veronaville`, `Strangetown`, `Pleasantview`, `Belladonna Cove`, `Riverblossom Hills`) | Breakin-in's five fixed rooms; the client cannot create rooms, so these names are never a player's. |
+| Visits | `visit-<n>`, `playing`, 2 of 2, `game_type` `Visit`, `started_at` at the `+ses` handoff | Seen on PCSX2: an invitation pairs two Sims for one visit. |
+| Visit `attributes` | `kind`: the raw `KIND` the inviting Sim sent with `HOST=1` | Only `0` has been seen (in breakin-in and on PCSX2); its meaning is unknown, so it stays raw. |
+
+A visit counts as in progress from `+ses` until either Sim signs in to the
+lobby again on a new socket (it stays over after that socket closes), a new
+invitation replaces it, or six hours pass (the handoff's lifetime). Open: the server does not see a visit end, so a
+visit whose consoles switch off without returning stays listed until then.
+`map` is `null`: the visited lot is not sent to the server.

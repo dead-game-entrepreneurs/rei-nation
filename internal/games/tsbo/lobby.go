@@ -41,6 +41,12 @@ type peerSession struct {
 	personas [2]string // lowercased host and guest
 	started  time.Time
 	release  []func()
+	// id numbers the visit for the stats document; clients are the lobby
+	// sockets that got +ses, and ended marks a visit a Sim returned from.
+	id      int
+	kind    string
+	clients [2]*aries.Client
+	ended   bool
 }
 
 // sessionLifetime bounds how long an unreplaced handoff keeps its holds.
@@ -320,7 +326,9 @@ func (l *lobby) startSession(host, guest *player, kind string) lobbyEvent {
 	}
 	hostIP, guestIP := host.client.Addr(), guest.client.Addr()
 	event := lobbyEvent{started: true, host: host.client.ID(), guest: guest.client.ID(), route: "protomangle"}
-	s := &peerSession{personas: [2]string{strings.ToLower(host.persona), strings.ToLower(guest.persona)}, started: now}
+	l.nextSession++
+	s := &peerSession{personas: [2]string{strings.ToLower(host.persona), strings.ToLower(guest.persona)}, started: now,
+		id: l.nextSession, kind: kind, clients: [2]*aries.Client{host.client, guest.client}}
 	var via netip.AddrPort
 	// Behind one router, consoles that both reported a LAN address meet over
 	// the LAN. PCSX2 in Sockets mode reports 192.0.2.100 instead, so those

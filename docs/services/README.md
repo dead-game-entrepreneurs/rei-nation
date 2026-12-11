@@ -11,18 +11,19 @@ builds them.
 | --- | --- | --- | --- | --- |
 | Demangler | `service/demangler` | TCP and UDP 3658, ProtoMangle lookups and probes, admitted pairs | session IDs and the pairs it admits; optionally a handler for non-probe UDP | [demangler.md](demangler.md) |
 | Presence | `service/presence` | Each persona's latest Messenger presence per title | its effective local presence, and how it shows another title's | [presence.md](presence.md) |
+| Stats | `service/stats` | The public `GET /api/v1/stats` document on the health listener | `stats.Reporter`: its counts, lobbies, and the game type, map and attributes it can decode | [stats.md](stats.md) |
 
 `internal/service` itself holds the `Runner` type and the UDP and HTTP serving
 loops that services and titles share.
 
 ## Composition
 
-| Title | Demangler | Presence | Shared storage |
-| --- | --- | --- | --- |
-| `nascar04` | `DemanglerOther`: race pairs, and guest race traffic on UDP 3658 | yes | accounts, personas, friends, blocks |
-| `gera` | `Demangler`: voice chat pairs | yes | accounts, personas, account profiles, friends, blocks |
-| `tsfp` | no | yes | accounts, personas, friends, blocks |
-| `tsbo` | `Demangler`: visit fallback pairs, with `AdmitVia` when relayed | no Messenger | accounts, personas |
+| Title | Demangler | Presence | Stats | Shared storage |
+| --- | --- | --- | --- | --- |
+| `nascar04` | `DemanglerOther`: race pairs, and guest race traffic on UDP 3658 | yes | rooms and races | accounts, personas, friends, blocks |
+| `gera` | `Demangler`: voice chat pairs | yes | Theater games | accounts, personas, account profiles, friends, blocks |
+| `tsfp` | no | yes | Theater games | accounts, personas, friends, blocks |
+| `tsbo` | `Demangler`: visit fallback pairs, with `AdmitVia` when relayed | no Messenger | rooms and visits | accounts, personas |
 
 ## What stays in the titles
 
