@@ -1,6 +1,6 @@
 # Revival stats API, version 1
 
-Every game service (Tubisoft, Quetzal, AngelWare, Rei Nation, Sol, Y2K, ReOpenedSpy) serves
+Every game service (Tubisoft, Quetzal, AngelWare, Rei Nation, Sol, Y2K, renwspy) serves
 the same read-only document so one website can show who is online across all
 of them. `stats-v1.schema.json` is the machine-readable contract; copy both
 files verbatim into each repo (`docs/stats-api.md`, and the schema wherever the
@@ -49,9 +49,9 @@ repo keeps test fixtures) and validate responses against it in a test.
 | Field | Meaning |
 | --- | --- |
 | `schema` | Always `revival-stats/v1`. |
-| `service` | The service's lowercase name: `tubisoft`, `quetzal`, `angelware`, `rei-nation`, `sol`, `y2k`, `reopenedspy`. |
+| `service` | The service's lowercase name: `tubisoft`, `quetzal`, `angelware`, `rei-nation`, `sol`, `y2k`, `renwspy`. |
 | `generated_at` | UTC RFC 3339 time the snapshot was taken. |
-| `games[]` | One entry per **enabled** title, in registration order, even with nobody online. ReOpenedSpy, which serves its whole catalog of GameSpy games, lists only games with players or servers right now. |
+| `games[]` | One entry per **enabled** title, in registration order, even with nobody online. renwspy, which serves its whole catalog of GameSpy games, lists only games with players or servers right now. |
 | `slug`, `name`, `platform` | The title's slug, display name and platform as the README lists them. |
 | `players_online` | Players signed in to this title right now, counted as live sessions (one per connected client, so players sharing an anonymous account each count). A title that matches a different in-game "online" count states its rule in its Stats section. |
 | `players_in_lobbies` | Of those, how many are in a game in `lobbies[]`: one someone is hosting, a match in progress or a game server. A player who is only signed in, browsing, or sitting in a chat room or the game's lobby counts as online only. |
