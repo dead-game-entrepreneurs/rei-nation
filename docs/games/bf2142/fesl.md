@@ -22,14 +22,18 @@ unset `REI_NATION_GAMES` leaves it out (`app.OptInGames`).
 
 ## Startup
 
-1. Make a 1024-bit RSA certificate and PEM key for FESL
-   ([certificate](#certificate-and-key)) and put them at
-   `bf2142-certs/fesl-cert.pem` and `fesl-key.pem` beside `compose.yaml`
-   (`REI_NATION_BF2142_CERT_DIR` names another directory).
-2. Write a token of at least 32 characters to `bf2142-certs/link-token`, for
-   example `openssl rand -hex 32`, and give renwspy the same token in
-   `RENWSPY_EA_LINK_TOKEN_FILE` (renwspy `docs/services/ealink.md`). Make the
-   directory readable by UID 65534 (the container user) and no one else.
+1. Run `make bf2142-certs LINK_TOKEN=<renwspy's secrets/ea_link_token>`
+   beside `compose.yaml`. It writes `bf2142-certs/` (`BF2142_DIR=` names
+   another directory; `REI_NATION_BF2142_CERT_DIR` must match): a FESL
+   certificate shaped like OpenSpy's sample ([certificate](#certificate-and-key))
+   and its key, a saved-login key ([saved logins](#saved-logins-encryptedinfo))
+   and the link token. openssl runs in the pinned golang image, so the host
+   needs only Docker, and no file that exists is overwritten. Without
+   `LINK_TOKEN` it makes a new token, which renwspy then needs in
+   `RENWSPY_EA_LINK_TOKEN_FILE` (renwspy `docs/services/ealink.md`).
+2. Give the files to UID 65534 (the container user), as the target prints,
+   and set `REI_NATION_BF2142_STRCRYPT_KEY=/bf2142-certs/strcrypt-key.pem` to
+   accept saved logins.
 3. Run renwspy on the same host: Rei Nation calls its health listener,
    `http://127.0.0.1:18120` by default (`REI_NATION_BF2142_RENWSPY_URL`).
 4. Add `bf2142` to `REI_NATION_GAMES`, redirect `bf2142-pc.fesl.ea.com` to
@@ -132,6 +136,10 @@ does not verify certificates as TLS clients do. Revival projects rely on a
 widely described ProtoSSL flaw: the client checks the issuer name against its
 built-in EA authorities but not the signature or dates. This is a candidate,
 not read from client code. No key material is committed; tests generate keys.
+
+`make bf2142-certs` makes the sample's shape, valid for 20 years. Its subject,
+and so its issuer, is `BF2142_CERT_SUBJ` (default `/C=US`): if a retail client
+refuses it, naming one of EA's authorities there is the candidate fix.
 
 ## Wire format
 

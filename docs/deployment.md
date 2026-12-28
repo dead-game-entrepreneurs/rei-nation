@@ -52,8 +52,9 @@ source checkout, use `configs/tsfp-certs/fesl-cert.pem` and
 `bf2142` needs files the image does not ship: a FESL certificate and key and
 the token renwspy's EA link endpoint shares with it, by default in
 `./bf2142-certs` (`REI_NATION_BF2142_CERT_DIR`), mounted read-only at
-`/bf2142-certs`. renwspy must run on the same host, as it does in production
-([BF2142 startup](games/bf2142/fesl.md#startup)).
+`/bf2142-certs`. `make bf2142-certs` makes them (with `LINK_TOKEN=` naming
+renwspy's token file to copy it). renwspy must run on the same host, as it
+does in production ([BF2142 startup](games/bf2142/fesl.md#startup)).
 
 ### Account recovery mail
 

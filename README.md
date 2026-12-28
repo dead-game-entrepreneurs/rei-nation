@@ -49,7 +49,8 @@ title, from any platform, onto the server.
 Every game but `bf2142` is enabled by default; set `REI_NATION_GAMES` to a
 comma-separated list of keys (for example `nascar04,tsfp`) to choose.
 `bf2142` runs only when listed, since it needs a certificate and a renwspy
-server.
+server; `make bf2142-certs` makes the certificate and keys
+([startup](docs/games/bf2142/fesl.md#startup)).
 
 ## Running a server
 
