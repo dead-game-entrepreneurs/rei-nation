@@ -16,6 +16,39 @@ type ProfileStore interface {
 	UpdateAccountSettings(context.Context, Account, string, string, map[string]string) (bool, error)
 }
 
+// AccountCreator makes an account and its profile details together, committing
+// only when check accepts the new account (BF2142 links it to renwspy first).
+type AccountCreator interface {
+	CreateAccountWithProfile(ctx context.Context, a Account, details map[string]string, check func(Account) error) (Account, error)
+}
+
+// CreateAccountWithProfile inserts the account and, when details is not empty,
+// its profile in one transaction; a name or mail in use returns ErrConflict.
+func (p *Postgres) CreateAccountWithProfile(ctx context.Context, a Account, details map[string]string,
+	check func(Account) error) (Account, error) {
+	raw, err := json.Marshal(details)
+	if err != nil {
+		return Account{}, err
+	}
+	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `INSERT INTO eanation.accounts (name, password_hash, mail, loc)
+			VALUES ($1, $2, $3, $4) RETURNING id`, a.Name, a.Hash, a.Mail, a.Loc).Scan(&a.ID); err != nil {
+			return conflict(err)
+		}
+		if len(details) > 0 {
+			if _, err := tx.Exec(ctx, `INSERT INTO eanation.account_profile (account_id, details) VALUES ($1, $2)`,
+				a.ID, raw); err != nil {
+				return err
+			}
+		}
+		return check(a)
+	})
+	if err != nil {
+		return Account{}, err
+	}
+	return a, nil
+}
+
 func (p *Postgres) AccountProfile(ctx context.Context, id int64) (map[string]string, error) {
 	var raw []byte
 	err := p.pool.QueryRow(ctx, "SELECT details FROM eanation.account_profile WHERE account_id=$1", id).Scan(&raw)

@@ -66,7 +66,7 @@ in any title is taken here. Passwords are checked like the other titles'
 | Transaction | Storage |
 | --- | --- |
 | Login | `Account(name)`; NuLogin: `AccountByMail(nuid)` |
-| AddAccount | `CreateAccount` (name, bcrypt hash, e-mail, `countryCode` as the location), then the account profile's `DOBDay`, `DOBMonth`, `DOBYear`, `zipCode` (the keys GoldenEye's account screens use) |
+| AddAccount | `CreateAccountWithProfile`: the account (name, bcrypt hash, e-mail, `countryCode` as the location) and its profile's `DOBDay`, `DOBMonth`, `DOBYear`, `zipCode` (the keys GoldenEye's account screens use) in one transaction, committed only once renwspy has linked the account; a refused or failed link keeps nothing, so the name stays free |
 | GetAccount | the account and that profile; `gender` is always `M`, as OpenSpy's default |
 | UpdateAccount | the e-mail, when sent and different; the country is not changed |
 | GetSubAccounts, NuGetPersonas | `Personas`, by persona ID |
@@ -117,10 +117,13 @@ renwspy's `pkg/protocol/sslv3`, which also serves Nintendo DS sign-in.
   bad block continues with a random secret, so the client's Finished fails.
 - Fatal alerts on errors, close_notify on Close; no resumption,
   renegotiation or compression.
+- The handshake must finish within 20 seconds, or the connection closes and
+  frees its slot.
 
 With `REI_NATION_BF2142_TLS=true`, a client whose ClientHello offers TLS 1.0
-or later is handed to `crypto/tls` (OpenSpy later served TLS only, for a
-patched client); SSL 3.0 clients on the same port still get SSL 3.0.
+or later, even one split across records, is handed to `crypto/tls` (OpenSpy
+later served TLS only, for a patched client); SSL 3.0 clients on the same
+port still get SSL 3.0.
 
 ### Certificate and key
 
@@ -169,11 +172,11 @@ adds `errorContainer.0.fieldName` and `errorContainer.0.fieldError`.
 
 | Code | Meaning (OpenSpy `FESLPeer.h`) | Sent for |
 | --- | --- | --- |
-| 21 | custom field error | `Account.EmailAddress` (invalid or used e-mail), `Account.ScreenName` (invalid name) |
-| 99 | system error | storage or renwspy failures |
-| 101 | no such account | unknown name, a soldier not on the account, a saved login that does not decrypt, commands before a login |
+| 21 | custom field error | `Account.EmailAddress` (an invalid e-mail; in UpdateAccount, one in use), `Account.ScreenName` (invalid name) |
+| 99 | system error | storage or renwspy failures (not a refusal) |
+| 101 | no such account | unknown name, a soldier not on the account, a saved login that does not decrypt, soldier commands before a login |
 | 122 | password does not match | wrong password; renwspy refused the link |
-| 160 | account exists | name taken |
+| 160 | account exists | AddAccount with a name or e-mail in use; a soldier name in use |
 | 182 | no error | the success reply of AddSubAccount and NuAddPersona |
 
 ## Messages
@@ -250,8 +253,14 @@ logged.
   one.
 - Entitlements are only the built-in ones; renwspy also read per-account rows
   that were never written.
-- Commands that need an account answer 101 (122 for GameSpyPreAuth) before a
-  login; OpenSpy acted on user 0, which its backend refused.
+- Before a login, the soldier commands (LoginSubAccount, NuLoginPersona,
+  AddSubAccount, NuAddPersona, DisableSubAccount) answer 101 and
+  GameSpyPreAuth 122; OpenSpy acted on user 0, which its backend refused.
+  GetSubAccounts and NuGetPersonas wait for the login and answer with their
+  own TIDs; UpdateAccount answers success without changing anything, and
+  GetAccount answers with empty account fields.
+- Soldier lists are read from storage for each list and selection, so a
+  soldier deleted on another connection or in another title is gone.
 - UpdateAccount keeps the country.
 
 ## Retail tests

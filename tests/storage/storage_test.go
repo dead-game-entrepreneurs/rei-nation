@@ -2,6 +2,7 @@ package storage_test
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"testing"
 
@@ -188,6 +189,37 @@ func TestAccountProfile(t *testing.T) {
 	require.Equal(t, "0", d["eaMailFlag"])
 	a, _, _ := p.Account(ctx, "acct"+suffix)
 	require.Equal(t, suffix+"@example.com", a.Mail)
+}
+
+// The account and its profile are kept only when check accepts the account.
+func TestCreateAccountWithProfile(t *testing.T) {
+	p, suffix := pgtest.Open(t)
+	ctx := context.Background()
+	name, mail := "new"+suffix, "new"+suffix+"@example.com"
+	refused := errors.New("synthetic link refusal")
+	_, err := p.CreateAccountWithProfile(ctx, storage.Account{Name: name, Hash: "x", Mail: mail},
+		map[string]string{"DOBYear": "1990"}, func(storage.Account) error { return refused })
+	require.ErrorIs(t, err, refused)
+	_, found, err := p.Account(ctx, name)
+	require.NoError(t, err)
+	require.False(t, found, "a refused check rolls the account back")
+
+	var seen int64
+	a, err := p.CreateAccountWithProfile(ctx, storage.Account{Name: name, Hash: "x", Mail: mail},
+		map[string]string{"DOBYear": "1990"}, func(a storage.Account) error { seen = a.ID; return nil })
+	require.NoError(t, err)
+	require.Equal(t, seen, a.ID)
+	got, found, err := p.Account(ctx, name)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, a.ID, got.ID)
+	d, err := p.AccountProfile(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, "1990", d["DOBYear"])
+
+	_, err = p.CreateAccountWithProfile(ctx, storage.Account{Name: name, Hash: "x"}, nil,
+		func(storage.Account) error { return nil })
+	require.ErrorIs(t, err, storage.ErrConflict)
 }
 
 // Titles answer the same shared row, so an answer sees the earlier one: a

@@ -209,6 +209,44 @@ func TestTLSClientsUseCryptoTLS(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// splitHello sends the client's first record as several, the first two bytes
+// long, so the ClientHello's version arrives in a later record.
+type splitHello struct {
+	net.Conn
+	done bool
+}
+
+func (c *splitHello) Write(b []byte) (int, error) {
+	if c.done || len(b) < 5+6 || b[0] != 22 {
+		return c.Conn.Write(b)
+	}
+	c.done = true
+	n := 5 + (int(b[3])<<8 | int(b[4]))
+	body, rest := b[5:n], b[n:]
+	var out []byte
+	for _, part := range [][]byte{body[:2], body[2:5], body[5:]} {
+		out = append(out, 22, b[1], b[2], byte(len(part)>>8), byte(len(part)))
+		out = append(out, part...)
+	}
+	if _, err := c.Conn.Write(append(out, rest...)); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
+func TestTLSClientHelloAcrossRecords(t *testing.T) {
+	cfg := config(t)
+	cfg.TLS = &tls.Config{Certificates: []tls.Certificate{cfg.TLSCertificate()}, MinVersion: tls.VersionTLS12}
+	addr, _ := serve(t, cfg)
+	c := tls.Client(&splitHello{Conn: dial(t, addr)}, &tls.Config{InsecureSkipVerify: true})
+	_, err := c.Write([]byte("ping"))
+	require.NoError(t, err)
+	got := make([]byte, 4)
+	_, err = io.ReadFull(c, got)
+	require.NoError(t, err)
+	require.Equal(t, "ping", string(got))
+}
+
 func TestConfigRejectsMismatchedKey(t *testing.T) {
 	certPEM, _ := ssl3test.KeyPair(t)
 	_, otherKey := ssl3test.KeyPair(t)

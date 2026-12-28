@@ -1,8 +1,5 @@
-// Package ssl3 is a minimal SSL 3.0 server (RFC 6101) for EA ProtoSSL clients
-// that predate TLS, such as Battlefield 2142's FESL client: RSA key exchange
-// with RC4-128 and an MD5 or SHA-1 MAC, no resumption, no renegotiation.
-// Clients that offer TLS can be handed to crypto/tls (Config.TLS). Ported
-// from renwspy's pkg/protocol/sslv3; docs/games/bf2142/fesl.md#ssl-30.
+// Package ssl3 is a minimal SSL 3.0 server (RFC 6101) for EA ProtoSSL clients,
+// ported from renwspy's sslv3 (docs/games/bf2142/fesl.md#ssl-30).
 package ssl3
 
 import (

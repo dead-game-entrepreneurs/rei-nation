@@ -1,6 +1,5 @@
-// Package ssl3test is a small SSL 3.0 client for tests, written from
-// RFC 6101 independently of internal/protocol/ssl3, and a generator of
-// throwaway certificates.
+// Package ssl3test is an SSL 3.0 test client written from RFC 6101 apart from
+// internal/protocol/ssl3, and a throwaway certificate generator.
 package ssl3test
 
 import (

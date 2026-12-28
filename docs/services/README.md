@@ -46,4 +46,6 @@ tested contract:
   is fixed-port and lives in its adapter.
 - **FESL accounts.** GoldenEye, TSFP and Battlefield 2142 implement FESL
   `acct` over the shared identity tables, with different transactions and
-  field rules; they share only password checks (`internal/service/password`).
+  field rules. TSFP and BF2142 share their password check
+  (`internal/service/password`: bcrypt, and TSFP's migrated PBKDF2 hashes);
+  GoldenEye checks bcrypt itself.

@@ -1,6 +1,5 @@
-// Package bf2142 is Battlefield 2142's FESL: EA accounts and soldiers in
-// Rei Nation, linked to GameSpy profiles in renwspy. docs/games/bf2142/fesl.md
-// describes it.
+// Package bf2142 is Battlefield 2142's FESL on Rei Nation accounts, linked to
+// renwspy's GameSpy profiles (docs/games/bf2142/fesl.md).
 package bf2142
 
 import (
@@ -24,6 +23,8 @@ import (
 const (
 	gameKey  = "bf2142"
 	feslPort = 18300 // upstream's FESL-bf2142 compose service
+	// handshakeTimeout bounds the SSL handshake, as ssl2's Accept does.
+	handshakeTimeout = 20 * time.Second
 	// Partition the client sends in GetObjectInventory (upstream
 	// ObjectInventoryRepository.cs).
 	domain    = "eagames"
@@ -123,8 +124,15 @@ func Definition(c Config) title.Definition {
 		Serve: func(ctx context.Context, ln net.Listener, rt title.Runtime) error {
 			return aries.ServeTransport(ctx, keepaliveListener{ln}, rt, aries.Transport{
 				Upgrade: func(raw net.Conn) (net.Conn, error) {
+					// A client that never finishes the handshake gives up its slot.
+					if err := raw.SetDeadline(time.Now().Add(handshakeTimeout)); err != nil {
+						return nil, err
+					}
 					conn := ssl3.Server(raw, ssl)
-					return conn, conn.Handshake()
+					if err := conn.Handshake(); err != nil {
+						return nil, err
+					}
+					return conn, raw.SetDeadline(time.Time{})
 				},
 				// Upstream's activity timeout is twice its 120 s ping.
 				ReadTimeout: 2 * pingInterval, InitialReadTimeout: 30 * time.Second,

@@ -49,6 +49,7 @@ type accountStore interface {
 	storage.IdentityStore
 	storage.AccountManagementStore
 	storage.ProfileStore
+	storage.AccountCreator
 }
 
 type server struct {
@@ -84,9 +85,9 @@ type peer struct {
 	encrypted  string
 	personas   []storage.Persona
 	loggedIn   bool
-	pendingSub bool
-	pendingNu  bool
-	lookupTID  int
+	// Persona-list requests held until login, each with its own TID.
+	pendingSub, pendingNu bool
+	subTID, nuTID         int
 
 	online   bool
 	persona  storage.Persona
@@ -131,7 +132,7 @@ func (s *server) Handle(ctx context.Context, c *aries.Client, f aries.Frame) {
 	s.mu.Lock()
 	p := s.peers[c]
 	if p == nil {
-		p = &peer{c: c, seq: 1, lookupTID: -1, lastPing: s.now()}
+		p = &peer{c: c, seq: 1, lastPing: s.now()}
 		s.peers[c] = p
 	}
 	s.mu.Unlock()
@@ -289,6 +290,7 @@ func (s *server) goodbye(_ context.Context, p *peer, _ fields) {
 func (s *server) credentials(p *peer, in fields, nameKey string) (name, pw string, ok bool) {
 	get := in.value
 	again := in.int("returnEncryptedInfo")
+	p.encrypted = "" // a sealed login is for the request that made or sent it
 	if in.has("encryptedInfo") {
 		p.encrypted = urlDecode(in.value("encryptedInfo"))
 		if s.crypt == nil {
@@ -344,13 +346,11 @@ func (s *server) authenticate(ctx context.Context, p *peer, txn string, t int, n
 		s.sendError(p, "acct", linkCode(err), txn, t)
 		return false
 	}
-	personas, err := s.store.Personas(ctx, a.ID)
+	personas, err := s.personasOf(ctx, p, a.ID)
 	if err != nil {
-		p.c.Log().Error("fesl persona lookup failed", "error", err)
 		s.sendError(p, "acct", errSystem, txn, t)
 		return false
 	}
-	slices.SortFunc(personas, func(x, y storage.Persona) int { return int(x.ID - y.ID) })
 	p.account, p.gsUser, p.gsAccount, p.gsPersona = a, l.UserID, l.ProfileID, 0
 	p.personas, p.loggedIn, p.sessionKey = personas, true, sessionKey()
 	s.mu.Lock()
@@ -416,16 +416,40 @@ func (s *server) login(ctx context.Context, p *peer, in fields, txn, nameKey str
 	s.send(p, "acct", b.String(), -1)
 	if p.pendingSub {
 		p.pendingSub = false
-		s.sendPersonaList(p, "GetSubAccounts", "subAccounts")
+		s.sendPersonaList(ctx, p, "GetSubAccounts", "subAccounts", p.subTID)
 	}
 	if p.pendingNu {
 		p.pendingNu = false
-		s.sendPersonaList(p, "NuGetPersonas", "personas")
+		s.sendPersonaList(ctx, p, "NuGetPersonas", "personas", p.nuTID)
 	}
 }
 
-func (s *server) sendPersonaList(p *peer, txn, key string) {
-	b := reply(txn, p.lookupTID)
+// loadPersonas reads the account's personas, which another connection or
+// title may have changed since login.
+func (s *server) loadPersonas(ctx context.Context, p *peer) error {
+	list, err := s.personasOf(ctx, p, p.account.ID)
+	if err == nil {
+		p.personas = list
+	}
+	return err
+}
+
+func (s *server) personasOf(ctx context.Context, p *peer, account int64) ([]storage.Persona, error) {
+	list, err := s.store.Personas(ctx, account)
+	if err != nil {
+		p.c.Log().Error("fesl persona lookup failed", "error", err)
+		return nil, err
+	}
+	slices.SortFunc(list, func(x, y storage.Persona) int { return int(x.ID - y.ID) })
+	return list, nil
+}
+
+func (s *server) sendPersonaList(ctx context.Context, p *peer, txn, key string, t int) {
+	if s.loadPersonas(ctx, p) != nil {
+		s.sendError(p, "acct", errSystem, txn, t)
+		return
+	}
+	b := reply(txn, t)
 	b.add(key+".[]", len(p.personas))
 	for i, pr := range p.personas {
 		b.quoted(key+"."+strconv.Itoa(i), pr.Name)
@@ -433,29 +457,32 @@ func (s *server) sendPersonaList(p *peer, txn, key string) {
 	s.send(p, "acct", b.String(), -1)
 }
 
-// getSubAccounts answers once a login has fetched the personas (upstream).
-func (s *server) getSubAccounts(_ context.Context, p *peer, in fields) {
+// getSubAccounts and getPersonas answer once a login has fetched the
+// personas (upstream), keeping the request's TID.
+func (s *server) getSubAccounts(ctx context.Context, p *peer, in fields) {
 	if !p.loggedIn {
-		p.pendingSub = true
+		p.pendingSub, p.subTID = true, tid(in)
 		return
 	}
-	p.lookupTID = tid(in)
-	s.sendPersonaList(p, "GetSubAccounts", "subAccounts")
+	s.sendPersonaList(ctx, p, "GetSubAccounts", "subAccounts", tid(in))
 }
 
-func (s *server) getPersonas(_ context.Context, p *peer, in fields) {
-	p.lookupTID = tid(in)
+func (s *server) getPersonas(ctx context.Context, p *peer, in fields) {
 	if !p.loggedIn {
-		p.pendingNu = true
+		p.pendingNu, p.nuTID = true, tid(in)
 		return
 	}
-	s.sendPersonaList(p, "NuGetPersonas", "personas")
+	s.sendPersonaList(ctx, p, "NuGetPersonas", "personas", tid(in))
 }
 
 // loginPersona is LoginSubAccount and NuLoginPersona: the persona's linked
 // GameSpy profile is its profileId.
 func (s *server) loginPersona(ctx context.Context, p *peer, in fields) {
 	txn, t, name := in.value("TXN"), tid(in), in.value("name")
+	if p.loggedIn && s.loadPersonas(ctx, p) != nil {
+		s.sendError(p, "acct", errSystem, txn, t)
+		return
+	}
 	i := slices.IndexFunc(p.personas, func(pr storage.Persona) bool { return strings.EqualFold(pr.Name, name) })
 	if !p.loggedIn || i < 0 {
 		s.sendError(p, "acct", errNoAccount, txn, t)
@@ -502,11 +529,7 @@ func (s *server) addPersona(ctx context.Context, p *peer, in fields) {
 	}
 	err := s.store.CreatePersona(ctx, p.account.ID, name)
 	if err == nil {
-		var list []storage.Persona
-		if list, err = s.store.Personas(ctx, p.account.ID); err == nil {
-			slices.SortFunc(list, func(x, y storage.Persona) int { return int(x.ID - y.ID) })
-			p.personas = list
-		}
+		err = s.loadPersonas(ctx, p)
 	}
 	switch {
 	case errors.Is(err, storage.ErrConflict):
@@ -525,6 +548,10 @@ func (s *server) addPersona(ctx context.Context, p *peer, in fields) {
 // account screens do.
 func (s *server) disableSubAccount(ctx context.Context, p *peer, in fields) {
 	t, name := tid(in), in.value("name")
+	if p.loggedIn && s.loadPersonas(ctx, p) != nil {
+		s.sendError(p, "acct", errSystem, "DisableSubAccount", t)
+		return
+	}
 	i := slices.IndexFunc(p.personas, func(pr storage.Persona) bool { return strings.EqualFold(pr.Name, name) })
 	if !p.loggedIn || i < 0 {
 		s.sendError(p, "acct", errNoAccount, "DisableSubAccount", t)
@@ -563,15 +590,29 @@ func (s *server) addAccount(ctx context.Context, p *peer, in fields) {
 		s.sendError(p, "acct", errSystem, "AddAccount", t)
 		return
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
-	if err == nil {
-		err = s.store.CreateAccount(ctx, storage.Account{Name: name, Hash: string(hash), Mail: email, Loc: in.value("countryCode")})
+	details := map[string]string{}
+	for _, key := range []string{"DOBDay", "DOBMonth", "DOBYear", "zipCode"} {
+		if v := in.value(key); v != "" && len(v) <= 16 {
+			details[key] = v
+		}
 	}
+	// The account, its profile and the renwspy link land together or not at all.
+	var l linkResponse
+	var linkErr error
+	hash, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
 	var a storage.Account
 	if err == nil {
-		a, _, err = s.store.Account(ctx, name)
+		a, err = s.store.CreateAccountWithProfile(ctx, storage.Account{Name: name, Hash: string(hash), Mail: email,
+			Loc: in.value("countryCode")}, details, func(a storage.Account) error {
+			l, linkErr = s.link.Link(ctx, linkRequest{AccountID: a.ID, Account: a.Name})
+			return linkErr
+		})
 	}
 	switch {
+	case linkErr != nil:
+		p.c.Log().Warn("fesl account not created", "name", name, "reason", "renwspy link: "+linkErr.Error())
+		s.sendError(p, "acct", linkCode(linkErr), "AddAccount", t)
+		return
 	case errors.Is(err, storage.ErrConflict):
 		p.c.Log().Info("fesl account refused", "name", name, "reason", "name or address taken")
 		s.sendError(p, "acct", errAccountExists, "AddAccount", t)
@@ -581,24 +622,7 @@ func (s *server) addAccount(ctx context.Context, p *peer, in fields) {
 		s.sendError(p, "acct", errSystem, "AddAccount", t)
 		return
 	}
-	details := map[string]string{}
-	for key, field := range map[string]string{"DOBDay": "DOBDay", "DOBMonth": "DOBMonth", "DOBYear": "DOBYear", "zipCode": "zipCode"} {
-		if v := in.value(field); v != "" && len(v) <= 16 {
-			details[key] = v
-		}
-	}
-	if len(details) > 0 {
-		if err := s.store.UpdateAccountProfile(ctx, a.ID, "", details); err != nil {
-			p.c.Log().Error("fesl account profile not saved", "account_id", a.ID, "error", err)
-		}
-	}
 	p.c.Log().Info("fesl account created", "account_id", a.ID, "name", name)
-	l, err := s.link.Link(ctx, linkRequest{AccountID: a.ID, Account: a.Name})
-	if err != nil {
-		p.c.Log().Warn("fesl account not linked", "account_id", a.ID, "reason", err.Error())
-		s.sendError(p, "acct", linkCode(err), "AddAccount", t)
-		return
-	}
 	b := reply("AddAccount", t)
 	b.add("userId", l.UserID).add("profileId", l.ProfileID)
 	s.send(p, "acct", b.String(), -1)

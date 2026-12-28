@@ -163,9 +163,25 @@ func (c *Conn) readClientHello() (*clientHello, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	prefix := append(hdr[:], payload...)
+	// A ClientHello split across records: read on until its version is in.
+	for c.cfg.TLS != nil && len(payload) < 6 && (len(payload) == 0 || payload[0] == msgClientHello) {
+		var next [5]byte
+		if _, err := io.ReadFull(c.r, next[:]); err != nil {
+			return nil, nil, err
+		}
+		if next[0] != typeHandshake {
+			return nil, nil, fail(alertUnexpectedMessage, "expected a handshake record, got type %d", next[0])
+		}
+		_, more, err := c.readRecordBody(next)
+		if err != nil {
+			return nil, nil, err
+		}
+		prefix = append(append(prefix, next[:]...), more...)
+		payload = append(payload, more...)
+	}
 	if c.cfg.TLS != nil && len(payload) >= 6 && payload[0] == msgClientHello &&
 		binary.BigEndian.Uint16(payload[4:6]) > Version {
-		prefix := append(hdr[:], payload...)
 		c.tls = tls.Server(&replayConn{Conn: c.raw, r: io.MultiReader(bytes.NewReader(prefix), c.r)}, c.cfg.TLS)
 		return nil, nil, c.tls.Handshake()
 	}

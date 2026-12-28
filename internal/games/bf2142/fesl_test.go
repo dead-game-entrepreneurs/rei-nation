@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -62,6 +63,29 @@ func (s *memStore) CreateAccount(_ context.Context, a storage.Account) error {
 	a.ID = s.next
 	s.accounts[strings.ToLower(a.Name)] = a
 	return nil
+}
+
+// CreateAccountWithProfile undoes the account and profile when check fails, as
+// PostgreSQL's transaction rolls back.
+func (s *memStore) CreateAccountWithProfile(ctx context.Context, a storage.Account, details map[string]string,
+	check func(storage.Account) error) (storage.Account, error) {
+	if err := s.CreateAccount(ctx, a); err != nil {
+		return storage.Account{}, err
+	}
+	a, _, _ = s.Account(ctx, a.Name)
+	s.mu.Lock()
+	if len(details) > 0 {
+		s.profiles[a.ID] = maps.Clone(details)
+	}
+	s.mu.Unlock()
+	if err := check(a); err != nil {
+		s.mu.Lock()
+		delete(s.accounts, strings.ToLower(a.Name))
+		delete(s.profiles, a.ID)
+		s.mu.Unlock()
+		return storage.Account{}, err
+	}
+	return a, nil
 }
 
 func (s *memStore) Account(_ context.Context, name string) (storage.Account, bool, error) {
@@ -165,12 +189,18 @@ func (s *memStore) UpdateAccountSettings(_ context.Context, current storage.Acco
 }
 
 // fakeRenwspy answers the EA link endpoint: accounts get user 1000+id and
-// profile 2000+id, personas profile 3000+id.
+// profile 2000+id, personas profile 3000+id; a non-zero status fails every call.
 type fakeRenwspy struct {
 	mu       sync.Mutex
 	token    string
 	requests []linkRequest
-	refuse   bool
+	status   int
+}
+
+func (f *fakeRenwspy) fail(status int) {
+	f.mu.Lock()
+	f.status = status
+	f.mu.Unlock()
 }
 
 func (f *fakeRenwspy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -185,10 +215,10 @@ func (f *fakeRenwspy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	f.requests = append(f.requests, in)
-	refuse := f.refuse
+	status := f.status
 	f.mu.Unlock()
-	if refuse {
-		http.Error(w, "persona name taken", http.StatusConflict)
+	if status != 0 {
+		http.Error(w, "synthetic failure", status)
 		return
 	}
 	out := linkResponse{UserID: 1000 + in.AccountID, ProfileID: 2000 + in.AccountID}
@@ -394,12 +424,114 @@ func TestFESLRefusedPersonaLink(t *testing.T) {
 		"email", "synth@example.test").value("errorCode"))
 	require.NotEmpty(t, c.call("acct", "TXN", "Login", "TID", "2", "name", "Synth", "password", "secret1").value("lkey"))
 	require.Equal(t, "182", c.call("acct", "TXN", "AddSubAccount", "TID", "3", "name", "Soldier").value("errorCode"))
-	h.link.mu.Lock()
-	h.link.refuse = true
-	h.link.mu.Unlock()
+	h.link.fail(http.StatusConflict)
 	require.Equal(t, "122", c.call("acct", "TXN", "LoginSubAccount", "TID", "4", "name", "Soldier").value("errorCode"))
 	require.Equal(t, "122", c.call("acct", "TXN", "GameSpyPreAuth", "TID", "5").value("errorCode"))
 	require.Equal(t, "122", c.call("acct", "TXN", "Login", "TID", "6", "name", "Synth", "password", "secret1").value("errorCode"))
+}
+
+// A refused link (409, 422) is a wrong password to the game; any other failure
+// is a system error, except GameSpyPreAuth, which reports every failure as 122.
+func TestFESLLinkFailureCodes(t *testing.T) {
+	for status, want := range map[int]string{
+		http.StatusConflict: "122", http.StatusUnprocessableEntity: "122",
+		http.StatusUnauthorized: "99", http.StatusServiceUnavailable: "99",
+	} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			h := newHarness(t)
+			c := h.dial()
+			require.Empty(t, c.call("acct", "TXN", "AddAccount", "TID", "1", "name", "Synth", "password", "secret1",
+				"email", "synth@example.test").value("errorCode"))
+			require.NotEmpty(t, c.call("acct", "TXN", "Login", "TID", "2", "name", "Synth", "password", "secret1").value("lkey"))
+			require.Equal(t, "182", c.call("acct", "TXN", "AddSubAccount", "TID", "3", "name", "Soldier").value("errorCode"))
+			h.link.fail(status)
+			require.Equal(t, want, c.call("acct", "TXN", "LoginSubAccount", "TID", "4", "name", "Soldier").value("errorCode"))
+			require.Equal(t, want, c.call("acct", "TXN", "Login", "TID", "5", "name", "Synth", "password", "secret1").value("errorCode"))
+			require.Equal(t, "122", c.call("acct", "TXN", "GameSpyPreAuth", "TID", "6").value("errorCode"))
+		})
+	}
+}
+
+// AddAccount keeps nothing when renwspy refuses or fails, so the name stays free.
+func TestFESLAddAccountIsAllOrNothing(t *testing.T) {
+	h := newHarness(t)
+	c := h.dial()
+	add := func(tid string) string {
+		return c.call("acct", "TXN", "AddAccount", "TID", tid, "name", "Synth", "password", "secret1",
+			"email", "synth@example.test", "DOBYear", "1990").value("errorCode")
+	}
+	h.link.fail(http.StatusConflict)
+	require.Equal(t, "122", add("1"))
+	h.link.fail(http.StatusServiceUnavailable)
+	require.Equal(t, "99", add("2"))
+	_, found, _ := h.store.Account(context.Background(), "Synth")
+	require.False(t, found)
+	_, found, _ = h.store.AccountByMail(context.Background(), "synth@example.test")
+	require.False(t, found)
+
+	h.link.fail(0)
+	require.Empty(t, add("3"))
+	a, found, _ := h.store.Account(context.Background(), "Synth")
+	require.True(t, found)
+	d, _ := h.store.AccountProfile(context.Background(), a.ID)
+	require.Equal(t, "1990", d["DOBYear"])
+}
+
+// A sealed login belongs to the request that made or sent it: a later plain
+// login on the same connection does not get it back.
+func TestFESLSavedLoginIsPerRequest(t *testing.T) {
+	h := newHarness(t)
+	c := h.dial()
+	for _, name := range []string{"SynthA", "SynthB"} {
+		require.Empty(t, c.call("acct", "TXN", "AddAccount", "TID", "1", "name", name, "password", "secret1",
+			"email", strings.ToLower(name)+"@example.test").value("errorCode"))
+	}
+	a := c.call("acct", "TXN", "Login", "TID", "2", "name", "SynthA", "password", "secret1", "returnEncryptedInfo", "1")
+	require.NotEmpty(t, a.value("encryptedLoginInfo"))
+	b := c.call("acct", "TXN", "Login", "TID", "3", "name", "SynthB", "password", "secret1")
+	require.Equal(t, "SynthB", b.value("displayName"))
+	require.False(t, b.has("encryptedLoginInfo"), "B's reply must not carry A's sealed login")
+}
+
+// A list asked for before login is answered after it, with its own TID.
+func TestFESLDeferredListKeepsTID(t *testing.T) {
+	h := newHarness(t)
+	c := h.dial()
+	require.Empty(t, c.call("acct", "TXN", "AddAccount", "TID", "1", "name", "Synth", "password", "secret1",
+		"email", "synth@example.test").value("errorCode"))
+	c.send("acct", "TXN", "GetSubAccounts", "TID", "12")
+	c.send("acct", "TXN", "NuGetPersonas", "TID", "14")
+	login := c.call("acct", "TXN", "Login", "TID", "13", "name", "Synth", "password", "secret1")
+	require.Equal(t, "13", login.value("TID"))
+	_, subs := c.read()
+	require.Equal(t, "GetSubAccounts", subs.value("TXN"))
+	require.Equal(t, "12", subs.value("TID"))
+	_, nu := c.read()
+	require.Equal(t, "NuGetPersonas", nu.value("TXN"))
+	require.Equal(t, "14", nu.value("TID"))
+}
+
+// A soldier deleted on one connection is gone from another's list.
+func TestFESLPersonaListsAreFresh(t *testing.T) {
+	h := newHarness(t)
+	c1, c2 := h.dial(), h.dial()
+	require.Empty(t, c1.call("acct", "TXN", "AddAccount", "TID", "1", "name", "Synth", "password", "secret1",
+		"email", "synth@example.test").value("errorCode"))
+	for _, c := range []*client{c1, c2} {
+		require.NotEmpty(t, c.call("acct", "TXN", "Login", "TID", "2", "name", "Synth", "password", "secret1").value("lkey"))
+	}
+	require.Equal(t, "182", c1.call("acct", "TXN", "AddSubAccount", "TID", "3", "name", "Soldier").value("errorCode"))
+	require.Equal(t, "1", c2.call("acct", "TXN", "GetSubAccounts", "TID", "4").value("subAccounts.[]"))
+	require.Empty(t, c1.call("acct", "TXN", "DisableSubAccount", "TID", "5", "name", "Soldier").value("errorCode"))
+	require.Equal(t, "0", c2.call("acct", "TXN", "GetSubAccounts", "TID", "6").value("subAccounts.[]"))
+	require.Equal(t, "101", c2.call("acct", "TXN", "LoginSubAccount", "TID", "7", "name", "Soldier").value("errorCode"))
+}
+
+func TestParseFirstKeyWins(t *testing.T) {
+	f := parse("TXN=Login\nname=a\nname=b\nflag\n\x00")
+	require.Equal(t, []string{"TXN", "name", "flag"}, f.keys)
+	require.Equal(t, "a", f.value("name"))
+	require.True(t, f.has("flag"))
 }
 
 func TestValidName(t *testing.T) {

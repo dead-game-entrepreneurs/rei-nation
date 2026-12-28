@@ -18,14 +18,16 @@ type fields struct{ keys, values []string }
 func parse(body string) fields {
 	s := strings.TrimPrefix(strings.TrimRight(body, "\x00"), "=")
 	var f fields
+	seen := map[string]struct{}{}
 	for line := range strings.SplitSeq(s, "\n") {
 		if line == "" {
 			continue
 		}
 		k, v, _ := strings.Cut(line, "=")
-		if f.has(k) {
+		if _, dup := seen[k]; dup {
 			continue
 		}
+		seen[k] = struct{}{}
 		f.keys = append(f.keys, k)
 		f.values = append(f.values, v)
 	}

@@ -1,4 +1,5 @@
-// Code generated from upstream openspy-web-backend Models/Country.cs (sorted by name as GetCountries returns it), via renwspy. DO NOT EDIT.
+// From upstream openspy-web-backend Models/Country.cs, sorted by name as GetCountries
+// returns it; Ireland is IE (upstream: IR, Iran's) and the Philippines listed once.
 
 package bf2142
 
@@ -99,7 +100,7 @@ var countries = []country{
 	{"ID", "Indonesia", 34816},
 	{"IR", "Iran", 1114112},
 	{"IQ", "Iraq", 1114112},
-	{"IR", "Ireland", 4259840},
+	{"IE", "Ireland", 4259840},
 	{"IL", "Israel/Occupied Territories", 1114112},
 	{"IT", "Italy", 4259840},
 	{"JM", "Jamaica", 5},
@@ -161,7 +162,6 @@ var countries = []country{
 	{"PW", "Palau", 34816},
 	{"PA", "Panama", 9},
 	{"PG", "Papua New Guinea", 10240},
-	{"PH", "Philippines", 34816},
 	{"PH", "Philippines", 34816},
 	{"PN", "Pitcairn Islands", 10240},
 	{"PT", "Portugal", 4259840},
