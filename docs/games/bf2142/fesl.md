@@ -121,7 +121,7 @@ renwspy's `pkg/protocol/sslv3`, which also serves Nintendo DS sign-in.
   frees its slot.
 
 With `REI_NATION_BF2142_TLS=true`, a client whose ClientHello offers TLS 1.0
-or later, even one split across records, is handed to `crypto/tls` (OpenSpy
+or later, even one split across up to 8 records, is handed to `crypto/tls` (OpenSpy
 later served TLS only, for a patched client); SSL 3.0 clients on the same
 port still get SSL 3.0.
 

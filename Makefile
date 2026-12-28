@@ -18,6 +18,9 @@ LINK_TOKEN ?=
 # The directory shares bf2142-certs' name, so recipes make it rather than a rule;
 # an existing directory keeps its mode.
 mkdir = { [ -d $(BF2142_DIR) ] || { mkdir -p $(BF2142_DIR) && chmod 0711 $(BF2142_DIR); }; }
+# The container user must be able to enter the directory: others' x bit, or ownership.
+access = [ -n "$$(find $(1) -maxdepth 0 \( -perm -0001 -o -user $(CONTAINER_UID) \))" ] || \
+	echo 'The container user (UID $(CONTAINER_UID)) cannot enter $(1): chmod 0711 $(1)'
 
 .PHONY: help bf2142-certs
 
@@ -27,6 +30,7 @@ help:
 	@echo '  LINK_TOKEN=path   copy renwspy'"'"'s ea_link_token instead of making a new token'
 
 bf2142-certs: $(BF2142_DIR)/fesl-cert.pem $(BF2142_DIR)/strcrypt-key.pem $(BF2142_DIR)/link-token
+	@$(call access,$(BF2142_DIR))
 	@if [ "$$(id -u)" = 0 ]; then \
 		chown $(CONTAINER_UID):$(CONTAINER_UID) $(BF2142_DIR)/*; \
 	else \

@@ -247,6 +247,21 @@ func TestTLSClientHelloAcrossRecords(t *testing.T) {
 	require.Equal(t, "ping", string(got))
 }
 
+// Empty handshake records never complete a ClientHello; the server gives up
+// after a few instead of buffering their headers for the whole deadline.
+func TestEmptyHelloRecordsAreBounded(t *testing.T) {
+	cfg := config(t)
+	cfg.TLS = &tls.Config{Certificates: []tls.Certificate{cfg.TLSCertificate()}, MinVersion: tls.VersionTLS12}
+	addr, _ := serve(t, cfg)
+	conn := dial(t, addr)
+	require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+	_, err := conn.Write(bytes.Repeat([]byte{22, 3, 1, 0, 0}, 64))
+	require.NoError(t, err)
+	reply, _ := io.ReadAll(conn)
+	require.NotEmpty(t, reply, "a fatal alert, then the connection closes")
+	require.Equal(t, byte(21), reply[0], "alert record")
+}
+
 func TestConfigRejectsMismatchedKey(t *testing.T) {
 	certPEM, _ := ssl3test.KeyPair(t)
 	_, otherKey := ssl3test.KeyPair(t)

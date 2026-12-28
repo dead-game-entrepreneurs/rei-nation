@@ -146,6 +146,9 @@ func (c *Conn) serverHandshake() error {
 	return nil
 }
 
+// maxHelloRecords bounds the records read to find a split ClientHello's version.
+const maxHelloRecords = 8
+
 // readClientHello reads an SSL 3.0 ClientHello or an SSL 2.0-compatible one,
 // or hands a TLS client to crypto/tls when Config.TLS is set.
 func (c *Conn) readClientHello() (*clientHello, []byte, error) {
@@ -164,8 +167,12 @@ func (c *Conn) readClientHello() (*clientHello, []byte, error) {
 		return nil, nil, err
 	}
 	prefix := append(hdr[:], payload...)
-	// A ClientHello split across records: read on until its version is in.
-	for c.cfg.TLS != nil && len(payload) < 6 && (len(payload) == 0 || payload[0] == msgClientHello) {
+	// A ClientHello split across records: read on until its version is in, over
+	// at most maxHelloRecords records (six one-byte records always suffice).
+	for records := 1; c.cfg.TLS != nil && len(payload) < 6 && (len(payload) == 0 || payload[0] == msgClientHello); records++ {
+		if records == maxHelloRecords {
+			return nil, nil, fail(alertUnexpectedMessage, "ClientHello split over %d records", records)
+		}
 		var next [5]byte
 		if _, err := io.ReadFull(c.r, next[:]); err != nil {
 			return nil, nil, err
