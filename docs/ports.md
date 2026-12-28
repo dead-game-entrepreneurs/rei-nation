@@ -27,6 +27,7 @@ page keeps them clear of the operator's other services.
 | 18072 | TCP | `tsfp` | EA Messenger |
 | 18073 | TCP | `tsfp` | Remote relay control (TLS), only with `REI_NATION_TSFP_RELAY_TOKENS`; restrict to the relay's address |
 | 20000-20255 | UDP | `tsfp` | Peer relay pool, on `REI_NATION_TSFP_RELAY_IP` (a separate address, or the remote relay host) |
+| 18300 | TCP | `bf2142` | FESL over SSL 3.0 (OpenSpy's port) |
 | 8086 | TCP, loopback only | — | `/healthz` and `/api/v1/stats` (`REI_NATION_HEALTH_PORT`) |
 | 55434 | TCP, loopback only | — | Bundled PostgreSQL (Compose profile `postgres`, `REI_NATION_PG_PORT`); unused with an external database |
 

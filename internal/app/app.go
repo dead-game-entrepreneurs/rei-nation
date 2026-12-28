@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/bf2142"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/server"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/service/demangler"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
@@ -28,6 +29,7 @@ type Config struct {
 	RelayForce       []string
 	SendRecoveryMail func(ctx context.Context, recipient, subject, body string) error
 	TSFP             TSFP
+	BF2142           bf2142.Config
 }
 
 // TSFP holds the TimeSplitters FESL certificate and optional relay settings.
@@ -36,8 +38,13 @@ type TSFP struct {
 	RelayTokens, RelayCertFile, RelayKeyFile string
 }
 
-// defaultGames runs every registered title when REI_NATION_GAMES is unset.
+// defaultGames runs every registered title but OptInGames when
+// REI_NATION_GAMES is unset.
 const defaultGames = "nascar04,gera,tsfp,tsbo"
+
+// OptInGames need operator files (bf2142: a certificate and renwspy's link
+// token), so they run only when REI_NATION_GAMES lists them.
+var OptInGames = []string{"bf2142"}
 
 func lookup(getenv func(string) string) func(key, fallback string) string {
 	return func(key, fallback string) string {
@@ -101,6 +108,9 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		CertFile: env("REI_NATION_TSFP_CERT", "/tsfp-certs/fesl-cert.pem"), KeyFile: env("REI_NATION_TSFP_KEY", "/tsfp-certs/fesl-key.pem"),
 		RelayIP: getenv("REI_NATION_TSFP_RELAY_IP"), RelayTokens: getenv("REI_NATION_TSFP_RELAY_TOKENS"),
 		RelayCertFile: getenv("REI_NATION_TSFP_RELAY_CONTROL_CERT"), RelayKeyFile: getenv("REI_NATION_TSFP_RELAY_CONTROL_KEY"),
+	}
+	if c.BF2142, err = bf2142FromEnv(getenv); err != nil {
+		return c, err
 	}
 	return c, nil
 }
@@ -217,4 +227,32 @@ func Run(ctx context.Context, c Config, selected []title.Definition, store serve
 	return server.Run(ctx, server.Options{Bind: c.Bind, PublicIP: c.PublicIP, HealthPort: c.HealthPort,
 		Env: title.Env{Relay: c.Relay, RelayDir: c.RelayDir, RelayForce: c.RelayForce, SendRecoveryMail: c.SendRecoveryMail}},
 		selected, store, log)
+}
+
+// bf2142FromEnv reads the REI_NATION_BF2142_* settings.
+func bf2142FromEnv(getenv func(string) string) (bf2142.Config, error) {
+	env := lookup(getenv)
+	c := bf2142.Config{
+		CertFile: env("REI_NATION_BF2142_CERT", "/bf2142-certs/fesl-cert.pem"), KeyFile: env("REI_NATION_BF2142_KEY", "/bf2142-certs/fesl-key.pem"),
+		StrCryptKey: getenv("REI_NATION_BF2142_STRCRYPT_KEY"), TOS: getenv("REI_NATION_BF2142_TOS"),
+		MessagingHost: getenv("REI_NATION_BF2142_MESSAGING_HOST"), TheaterHost: getenv("REI_NATION_BF2142_THEATER_HOST"),
+		RenwspyURL: env("REI_NATION_BF2142_RENWSPY_URL", "http://127.0.0.1:18120"), LinkTokenFile: env("REI_NATION_BF2142_LINK_TOKEN_FILE", "/bf2142-certs/link-token"),
+	}
+	switch tlsOn := strings.ToLower(env("REI_NATION_BF2142_TLS", "false")); tlsOn {
+	case "true", "1":
+		c.TLS = true
+	case "false", "0":
+	default:
+		return c, fmt.Errorf("REI_NATION_BF2142_TLS must be true or false, not %q", tlsOn)
+	}
+	for key, port := range map[string]*int{"REI_NATION_BF2142_MESSAGING_PORT": &c.MessagingPort, "REI_NATION_BF2142_THEATER_PORT": &c.TheaterPort} {
+		if v := getenv(key); v != "" {
+			n, err := strconv.ParseUint(v, 10, 16)
+			if err != nil {
+				return c, fmt.Errorf("invalid %s", key)
+			}
+			*port = int(n)
+		}
+	}
+	return c, nil
 }

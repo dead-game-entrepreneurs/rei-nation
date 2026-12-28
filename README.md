@@ -40,13 +40,16 @@ new server.
 | NASCAR Thunder 2004 | PS2 (`SLUS-20824`) | `nascar04` | Aries | Lobby, challenges, races, rankings and Messenger tested with two PCSX2 clients on a LAN ([notes](docs/games/nascar04/online-map.md)) |
 | GoldenEye: Rogue Agent | PS2 (`SLUS-21064`) | `gera` | FESL | Sign-in, Messenger and a full LAN match played on PCSX2; Internet play and voice untested ([notes](docs/games/gera/online-map.md), [Internet play](docs/games/gera/internet-play.md)) |
 | TimeSplitters: Future Perfect | PS2 (`SLUS-21148`) | `tsfp` | FESL | Sign-in tested on a stock PS2; matchmaking, Messenger and map sharing covered by automated tests ([notes](docs/games/tsfp/online-map.md)) |
+| Battlefield 2142 | PC | `bf2142` | FESL (SSL 3.0) | EA sign-in, soldiers and the GameSpy ticket covered by automated tests; GameSpy itself runs on [renwspy](https://github.com/dead-game-entrepreneurs/renwspy); opt-in ([notes](docs/games/bf2142/fesl.md)) |
 | The Sims Bustin' Out | PS2 (`SLUS-20842`) | `tsbo` | Aries | Lobbies, chat, invites and visits tested with two PCSX2 emulators: relayed and fallback-direct on a LAN, and two emulators behind one router through the production relay; relay between two different Internet connections not yet played ([notes](docs/games/tsbo/online-map.md)) |
 
 [Adding a game](docs/architecture.md#adding-a-title) covers bringing another
 title, from any platform, onto the server.
 
-Every game is enabled by default; set `REI_NATION_GAMES` to a
-comma-separated list of keys (for example `nascar04,tsfp`) to run fewer.
+Every game but `bf2142` is enabled by default; set `REI_NATION_GAMES` to a
+comma-separated list of keys (for example `nascar04,tsfp`) to choose.
+`bf2142` runs only when listed, since it needs a certificate and a renwspy
+server.
 
 ## Running a server
 
@@ -80,6 +83,7 @@ Point these names at `REI_NATION_PUBLIC_IP` for every enabled game:
 | `gera` | `gera.en_US.fesl.ea.com`, `gera.fesl.ea.com`, and `demangler.ea.com` for voice chat |
 | `tsfp` | `tsfp.fesl.ea.com` |
 | `tsbo` | `ps2sims04.ea.com`, and `demangler.ea.com` for the fallback when a direct visit fails |
+| `bf2142` | `bf2142-pc.fesl.ea.com` (the GameSpy names go to renwspy) |
 
 `configs/` has [revive-dns](configs/nascar04.dns.yaml) examples for each game;
 with dnsmasq, one line per name does it (`address=/ps2nascar04.ea.com/192.0.2.10`).
@@ -98,6 +102,7 @@ how to tell each port's traffic apart):
 | `gera` | 18040 (FESL), 18041 (Theater), 18042 (Messenger); 18043 for relay nodes, from their addresses only | 18041 |
 | `tsfp` | 18070 (FESL), 18071 (Theater), 18072 (Messenger); 18073 for the remote relay, from its address only | 18071; relay 20000-20255 on its own address |
 | `tsbo` | 11100 (directory and lobby) | 10901 (relay), 6000 (relayed voice) |
+| `bf2142` | 18300 (FESL) | |
 | shared | 3658 ([demangler](docs/services/demangler.md)), when `nascar04`, `gera` or `tsbo` is enabled | 3658 (demangler, and NASCAR guests' race traffic) |
 
 PostgreSQL and the health port stay on loopback (ports 55434 and 8086). The

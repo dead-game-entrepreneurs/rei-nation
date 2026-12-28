@@ -15,7 +15,7 @@ their defaults, and Compose passes each one explicitly.
 | `POSTGRES_PASSWORD` | required | Database password; choose a unique one. With an external database, that role's password |
 | `COMPOSE_PROFILES` | `postgres` (`.env.example`) | `postgres` runs the bundled database; empty uses `REI_NATION_DATABASE_URL` |
 | `REI_NATION_DATABASE_URL` | empty | External database URL, without its password; empty uses the bundled database |
-| `REI_NATION_GAMES` | `nascar04,gera,tsfp,tsbo` (all) | Comma-separated title keys to run (`nascar04`, `gera`, `tsfp`, `tsbo`) |
+| `REI_NATION_GAMES` | `nascar04,gera,tsfp,tsbo` | Comma-separated title keys to run (`nascar04`, `gera`, `tsfp`, `tsbo`, and the opt-in `bf2142`) |
 | `REI_NATION_BIND` | `0.0.0.0` (Compose) | IPv4 address the listeners bind to |
 | `REI_NATION_HEALTH_PORT` | `8086` | Loopback `/healthz` and [`/api/v1/stats`](services/stats.md) port |
 | `REI_NATION_PG_PORT` | `55434` | Loopback port of the bundled PostgreSQL |
@@ -23,6 +23,7 @@ their defaults, and Compose passes each one explicitly.
 | `REI_NATION_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` ([logging](logging.md)) |
 | `REI_NATION_LOG_MAX_SIZE`, `REI_NATION_LOG_MAX_FILES` | `10m`, `3` | Docker log rotation; give debug logging more room |
 | `REI_NATION_SMTP_*` | unset | Account recovery mail (below) |
+| `REI_NATION_BF2142_*` | see the title | Battlefield 2142's certificate, renwspy link and Hello fields ([BF2142](games/bf2142/fesl.md#settings)) |
 
 PostgreSQL, `/healthz` and `/api/v1/stats` listen on loopback only. The stats
 document ([contract](stats-api.md)) is meant for a public website but carries
@@ -45,6 +46,14 @@ run outside Docker that selects `tsfp` (the default) must point
 `REI_NATION_TSFP_CERT` and `REI_NATION_TSFP_KEY` at readable files; from a
 source checkout, use `configs/tsfp-certs/fesl-cert.pem` and
 `configs/tsfp-certs/fesl-key.pem`.
+
+### Battlefield 2142
+
+`bf2142` needs files the image does not ship: a FESL certificate and key and
+the token renwspy's EA link endpoint shares with it, by default in
+`./bf2142-certs` (`REI_NATION_BF2142_CERT_DIR`), mounted read-only at
+`/bf2142-certs`. renwspy must run on the same host, as it does in production
+([BF2142 startup](games/bf2142/fesl.md#startup)).
 
 ### Account recovery mail
 

@@ -14,6 +14,19 @@ GNU General Public License, version 3, the same license as Rei Nation; the
 full text is in [LICENSE](LICENSE). The file carries
 `SPDX-License-Identifier: GPL-3.0-only`.
 
+## renwspy and OpenSpy
+
+The Battlefield 2142 title (`internal/games/bf2142`) and the SSL 3.0 server
+(`internal/protocol/ssl3`, with `tests/support/ssl3test`) are ported from
+[renwspy](https://github.com/dead-game-entrepreneurs/renwspy), the project
+owner's GameSpy revival, which ported the FESL handlers, the string crypter
+and the country table from [OpenSpy](https://github.com/openspy)
+(openspy-core and openspy-web-backend). The OpenSpy repositories carry no
+license file; their maintainer, CHC, gave permission in December 2026 for
+renwspy, including the code ported from OpenSpy, to be licensed under the GNU
+General Public License, version 3, the same license as Rei Nation; the full
+text is in [LICENSE](LICENSE).
+
 ## Projects credited as references
 
 The README credits [Breakin-In](https://github.com/riperiperi/Breakin-In)

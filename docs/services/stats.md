@@ -47,6 +47,7 @@ session per persona (or per FESL connection), never per account.
 | `gera` | a persona with a logged-in FESL connection (its latest key) or a Theater connection, counted once; a FESL connection logged in to an account before it picks a persona counts on its own | Theater's hosted games | [Stats](../games/gera/online-map.md#stats) |
 | `tsfp` | a FESL connection signed in to an account | Theater's hosted games | [Stats](../games/tsfp/online-map.md#stats) |
 | `tsbo` | a persona with a lobby socket or on a visit | visits | [Stats](../games/tsbo/online-map.md#stats) |
+| `bf2142` | a FESL connection signed in to an account | none (games are GameSpy's) | [FESL](../games/bf2142/fesl.md#state-stats-and-logs) |
 
 ## Privacy
 

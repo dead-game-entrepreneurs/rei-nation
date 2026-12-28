@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/app"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/bf2142"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/gera"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/nascar04"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/tsbo"
@@ -104,5 +105,6 @@ func definitions(conf app.Config) []title.Definition {
 			TokensFile: conf.TSFP.RelayTokens, CertFile: conf.TSFP.RelayCertFile, KeyFile: conf.TSFP.RelayKeyFile,
 		}),
 		tsbo.Definition(),
+		bf2142.Definition(conf.BF2142),
 	}
 }

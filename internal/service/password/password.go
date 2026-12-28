@@ -1,4 +1,5 @@
-package tsfp
+// Package password checks the shared accounts' password hashes for every title.
+package password
 
 import (
 	"crypto/sha256"
@@ -13,9 +14,9 @@ import (
 
 const legacyPasswordPrefix = "tsfp-pbkdf2-sha256$"
 
-// verifyPassword accepts Rei Nation bcrypt hashes and migrated PBKDF2-SHA256 hashes.
-// Migrated hashes retain the original binary salt so existing passwords keep working.
-func verifyPassword(stored, password string) bool {
+// Verify accepts Rei Nation bcrypt hashes and PBKDF2-SHA256 hashes migrated
+// from TSFP, which keep their binary salt so existing passwords still work.
+func Verify(stored, password string) bool {
 	if !strings.HasPrefix(stored, legacyPasswordPrefix) {
 		if len(password) > 72 {
 			return false

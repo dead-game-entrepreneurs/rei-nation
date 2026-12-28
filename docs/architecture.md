@@ -1,7 +1,7 @@
 # Architecture
 
 Rei Nation is one Go process that serves EA Nation's online services to unmodified
-game clients (PS2 titles so far). Each title is an adapter under `internal/games/<key>` that speaks
+game clients (PS2 titles, and Battlefield 2142's EA sign-in on PC). Each title is an adapter under `internal/games/<key>` that speaks
 its client's dialect of Aries or FESL. Behavior several titles need, such as
 the ProtoMangle demangler and Messenger presence, is a shared service under
 `internal/service/<name>`, and all titles share one PostgreSQL database with
@@ -20,7 +20,7 @@ one account per player.
 | `internal/title` | `Definition`, `Services`, `Env` and `Runtime`: the contract between server and title |
 | `internal/game` | `game.Info`: a title's key, display name, platform and the ports it owns |
 | `internal/games/<key>` | A title's handlers, wire field choices, rooms, social behavior, races and relay policy |
-| `internal/protocol/{aries,fesl,ssl2}` | Aries framing and TCP transport, FESL messages, the SSLv2 transport |
+| `internal/protocol/{aries,fesl,ssl2,ssl3}` | Aries framing and TCP transport, FESL messages, the SSL 2.0 and SSL 3.0 transports |
 | `internal/storage` | PostgreSQL queries, transactions and embedded migrations |
 | `tests/` | Public-API suites mirroring the source path; harnesses in `tests/support` |
 | `configs/`, `deploy/`, `scripts/`, `tools/` | DNS examples and the TSFP certificate; deploy, backup and relay files; test and import scripts; the publication audit |

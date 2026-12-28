@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/service/password"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/storage"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/title"
 	"golang.org/x/crypto/bcrypt"
@@ -236,7 +237,7 @@ func validIdentity(name string) bool {
 
 func (f *fesl) account(ctx context.Context, s *feslSession, command string, values map[string]string) []string {
 	store := f.opts.Store
-	name, password := values["NAME"], values["PASSWORD"]
+	name, pw := values["NAME"], values["PASSWORD"]
 	switch command {
 	case "gettos":
 		return []string{"tos", "Rei Nation community server"}
@@ -246,11 +247,11 @@ func (f *fesl) account(ctx context.Context, s *feslSession, command string, valu
 	case "suggestscreennames", "suggestsubscreennames":
 		return f.suggest(ctx, command, values)
 	case "addaccount":
-		if !validIdentity(name) || len(password) == 0 || len(password) > 72 ||
+		if !validIdentity(name) || len(pw) == 0 || len(pw) > 72 ||
 			strings.ContainsRune(values["EMAIL"], 0) || len(values["EMAIL"]) > 254 {
 			return failure("21")
 		}
-		hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+		hash, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
 		if err != nil {
 			return failure("99")
 		}
@@ -272,7 +273,7 @@ func (f *fesl) account(ctx context.Context, s *feslSession, command string, valu
 		if !found {
 			return failure("101")
 		}
-		if !verifyPassword(a.Hash, password) {
+		if !password.Verify(a.Hash, pw) {
 			return failure("122")
 		}
 		f.setAccount(s, a.ID)

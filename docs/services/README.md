@@ -24,6 +24,7 @@ loops that services and titles share.
 | `gera` | `Demangler`: voice chat pairs | yes | Theater games | accounts, personas, account profiles, friends, blocks |
 | `tsfp` | no | yes | Theater games | accounts, personas, friends, blocks |
 | `tsbo` | `Demangler`: visit fallback pairs, with `AdmitVia` when relayed | no Messenger | rooms and visits | accounts, personas |
+| `bf2142` | no | no Messenger | sign-ins only | accounts, personas, account profiles |
 
 ## What stays in the titles
 
@@ -43,5 +44,6 @@ tested contract:
   their own relay (`cmd/rei-relay` with `internal/games/gera/relay`,
   `cmd/tsfp-relay` with `internal/games/tsfp/relaynode`); NASCAR's race relay
   is fixed-port and lives in its adapter.
-- **FESL accounts.** GoldenEye and TSFP both implement FESL `acct` over the
-  shared identity tables, with different transactions and field rules.
+- **FESL accounts.** GoldenEye, TSFP and Battlefield 2142 implement FESL
+  `acct` over the shared identity tables, with different transactions and
+  field rules; they share only password checks (`internal/service/password`).
