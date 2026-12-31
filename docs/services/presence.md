@@ -50,6 +50,7 @@ keeps its presence to itself.
 | NASCAR 04 | From `messenger.broadcast`: the Messenger presence, or lobby-derived `CHAT` while only the lobby is signed in | Only to viewers whose last roster load listed that persona as an accepted buddy, rechecked against storage on each change so a friendship ended in another title stops it, and without `PROD`: the buddy menu exposes Challenge for `SHOW=CHAT` with a product set, and a challenge to a player in another title cannot succeed |
 | GoldenEye: Rogue Agent | From `notifyPresence`: the newest ready connection's `PSET` | To accepted friends, in `PGET` pushes, `PADD` answers and `RGET PRES=Y` |
 | TimeSplitters: Future Perfect | From `publishPresence`: the newest connection's `PSET` (empty while it has not sent one) | To accepted friends, in `PGET` pushes, `PADD` answers and `RGET PRES=Y` |
+| NBA Street V3 | From `publish`: the Messenger presence of the persona's connection | To accepted friends and watched players, in `PGET` pushes and after `RGET` |
 
 Showing another title's `PROD` and `TITL` in GoldenEye and TSFP follows EA
 Messenger's cross-title design but has only synthetic coverage; no retail
@@ -65,5 +66,6 @@ client has been shown a friend from another title yet.
 
 `tests/service/presence` covers the hub. Each title has an in-package test
 named `TestMessengerSharesFriendsAndPresence` (TSFP and NASCAR, against
-PostgreSQL) or `TestMessengerSharesPresenceWithOtherTitles` (GoldenEye) that
+PostgreSQL) or `TestMessengerSharesPresenceWithOtherTitles` (GoldenEye and
+NBA Street V3) that
 drives its Messenger over the wire while another title publishes to the hub.

@@ -20,6 +20,7 @@ import (
 
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/gera"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/nascar04"
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/nbastreetv3"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/tsbo"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/tsfp"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
@@ -47,6 +48,7 @@ func titles(t *testing.T) ([]stats.Title, string) {
 	var out []stats.Title
 	for i, d := range []title.Definition{
 		nascar04.Definition(), gera.Definition(false), tsfp.Definition("", "", ""), tsbo.Definition(),
+		nbastreetv3.Definition(),
 	} {
 		env := title.Env{Info: d.Info, PublicIP: netip.MustParseAddr("127.0.0.1"), Store: store, Log: quiet}
 		rt := d.New(env)
@@ -80,10 +82,11 @@ func TestEveryTitleAppearsWithNobodyOnline(t *testing.T) {
 	doc, _ := fetch(t, list)
 	require.Equal(t, "revival-stats/v1", doc.Schema)
 	require.Equal(t, "rei-nation", doc.Service)
-	require.Len(t, doc.Games, 4)
+	require.Len(t, doc.Games, 5)
 	want := []struct{ slug, name string }{
 		{"nascar04", "NASCAR Thunder 2004"}, {"gera", "GoldenEye: Rogue Agent"},
 		{"tsfp", "TimeSplitters: Future Perfect"}, {"tsbo", "The Sims Bustin' Out"},
+		{"nbastreetv3", "NBA Street V3"},
 	}
 	for i, g := range doc.Games {
 		require.Equal(t, want[i].slug, g.Slug)

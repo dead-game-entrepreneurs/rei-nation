@@ -93,5 +93,5 @@ func (d *Service) lookup(id string, source netip.Addr, local netip.AddrPort) (st
 		return fmt.Sprintf("status=success\npeerIP=%s\npeerPort=%d\n", addr.Addr(), addr.Port()), true
 	}
 	return fmt.Sprintf("status=probe\ntargetIP-0=%s\ntargetPort-0=%d\ntag-0=%s\nsendCount-0=4\nsourcePort-0=%d\n",
-		d.publicIP, Port, me.tag, local.Port()), true
+		d.publicIP, d.port, me.tag, local.Port()), true
 }

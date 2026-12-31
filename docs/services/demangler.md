@@ -11,7 +11,7 @@ clients hardcode port 3658 and several titles can be enabled together.
 | Item | Purpose |
 | --- | --- |
 | `demangler.Port` | 3658, TCP for HTTP lookups and UDP for probes |
-| `demangler.Options` | `PublicIP` (the probe target it advertises), `Log`, and the bound `TCP` listener and `UDP` socket; a nil listener leaves that half unserved, as in tests |
+| `demangler.Options` | `PublicIP` (the probe target it advertises), `Log`, and the bound `TCP` listener and `UDP` socket; a nil listener leaves that half unserved, as in tests; `ProbePort` is the port it tells clients to probe, 3658 by default |
 | `demangler.New(Options) *Service` | Builds the service |
 | `(*Service).Admit(id, host, guest, expires) (release, ok)` | Lets two addresses look each other up under a session ID |
 | `(*Service).AdmitVia(id, host, guest, expires, via) (release, ok)` | `Admit` for a relayed pair: `success` carries `via` (the title's relay) instead of the other peer |
@@ -71,6 +71,11 @@ and record which titles send it here.
 | NASCAR 04 | Host persona name | Admitted per race. The race path does not use the demangler; see the [NASCAR notes](../games/nascar04/online-map.md). |
 | GoldenEye: Rogue Agent | `<smaller persona ID>gera<larger persona ID>` | Voice chat, local port 6000, feature `gera-ps2-2004`. See the [GoldenEye notes](../games/gera/online-map.md#voice-chat). |
 | The Sims Bustin' Out | Host persona name (the client copies `HOST` from `+ses`) | Fallback after a 10-second direct attempt, local port 3658, feature `SIMSBUSTINOUT-PS2-2004`; relayed pairs use `AdmitVia`. See the [Bustin' Out notes](../games/tsbo/online-map.md#peer-path). |
+
+NBA Street V3 takes its ProtoMangle address from the server, so its adapter answers on
+port 21002 beside its relay. With `REI_NATION_RELAY=off` it builds its own `Service`
+with `ProbePort` 21002 and session IDs `#<first>&<second>` for the match and
+`%<first>&<second>` for voice ([notes](../games/nbastreetv3/online-map.md#relay-assessment)).
 
 A lookup with no matching session logs `demangler lookup missed` with the
 session ID the client sent, so a live test can confirm a title's derivation.

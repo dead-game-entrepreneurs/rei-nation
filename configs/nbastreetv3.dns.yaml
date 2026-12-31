@@ -1,0 +1,6 @@
+# Example for revive-dns. Replace the documentation address with your server.
+# Preserve your existing DNAS routing.
+- service: rei-nation-nbastreetv3
+  names:
+    - ps2nbastreet05.ea.com
+  answer: "192.0.2.10"

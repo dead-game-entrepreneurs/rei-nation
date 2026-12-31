@@ -40,7 +40,7 @@ type TSFP struct {
 
 // defaultGames runs every registered title but OptInGames when
 // REI_NATION_GAMES is unset.
-const defaultGames = "nascar04,gera,tsfp,tsbo"
+const defaultGames = "nascar04,gera,tsfp,tsbo,nbastreetv3"
 
 // OptInGames need operator files (bf2142: a certificate and renwspy's link
 // token), so they run only when REI_NATION_GAMES lists them.

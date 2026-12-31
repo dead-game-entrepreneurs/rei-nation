@@ -55,6 +55,21 @@ func TestDemanglerAdmissionAndObservedEndpoints(t *testing.T) {
 	require.False(t, d.Probe(hostUDP, []byte{0, 1, 2}), "opaque game datagram was consumed")
 }
 
+func TestDemanglerNamesATitlesOwnProbePort(t *testing.T) {
+	d := demangler.New(demangler.Options{PublicIP: netip.MustParseAddr("192.0.2.10"), ProbePort: 21002})
+	host, guest := netip.MustParseAddr("198.51.100.10"), netip.MustParseAddr("203.0.113.20")
+	release, ok := d.Admit("#one&two", host, guest, time.Now().Add(time.Minute))
+	require.True(t, ok)
+	defer release()
+	r := httptest.NewRequest("GET", "/getPeerAddress?myIP=192.0.2.100&myPort=3658&version=1.0", nil)
+	r.RemoteAddr = "198.51.100.10:50000"
+	r.Header.Set("Cookie", "sessionID=#one&two")
+	w := httptest.NewRecorder()
+	d.ServeHTTP(w, r)
+	require.Contains(t, w.Body.String(), "targetIP-0=192.0.2.10\ntargetPort-0=21002\n")
+	require.Contains(t, w.Body.String(), "sourcePort-0=3658")
+}
+
 func TestDemanglerAdmitViaAnswersWithTheRelay(t *testing.T) {
 	host := netip.MustParseAddr("198.51.100.1")
 	guest := netip.MustParseAddr("198.51.100.2")

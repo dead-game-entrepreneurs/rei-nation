@@ -166,10 +166,50 @@ func TestPlayerStats(t *testing.T) {
 	require.Equal(t, "1.0000", board[0].Extra[0].Value)
 	require.Equal(t, "0.0000", board[1].Extra[0].Value)
 
+	// 13 comes before 6, although "6" sorts higher as text.
+	for i, value := range []string{"6", "13"} {
+		require.NoError(t, p.UpdateStats(ctx, title, ps[i].ID, []storage.StatUpdate{{Key: "dunks", Value: value, Add: true}}))
+	}
+	board, err = p.TopStats(ctx, title, "dunks", 1, 5, nil)
+	require.NoError(t, err)
+	require.Len(t, board, 2)
+	require.Equal(t, "13.0000", board[0].Value)
+	require.EqualValues(t, 1, board[0].Rank)
+	require.EqualValues(t, 2, board[1].Rank)
+
 	// Stats stay per title.
 	_, values, err = p.PersonaStats(ctx, "other-"+suffix, ps[0].ID, []string{"kills"})
 	require.NoError(t, err)
 	require.Equal(t, "0.0000", values[0].Value)
+}
+
+func TestMatchStatsSaveTogether(t *testing.T) {
+	p, suffix := pgtest.Open(t)
+	ctx := context.Background()
+	title := "test-" + suffix
+	ps := pgtest.Personas(t, p, suffix, "x", "y")
+	win := []storage.StatUpdate{{Key: "games", Value: "1", Add: true}}
+	games := func(i int) string {
+		_, values, err := p.PersonaStats(ctx, title, ps[i].ID, []string{"games"})
+		require.NoError(t, err)
+		return values[0].Value
+	}
+	require.Error(t, p.UpdateMatchStats(ctx, title, "a", []storage.PersonaUpdates{{Persona: ps[0].ID, Updates: win},
+		{Persona: ps[1].ID, Updates: []storage.StatUpdate{{Key: "games", Value: "many"}}}}))
+	require.Equal(t, "0.0000", games(0), "the first player's change was kept after the second failed")
+	both := []storage.PersonaUpdates{{Persona: ps[0].ID, Updates: win}, {Persona: ps[1].ID, Updates: win}}
+	require.NoError(t, p.UpdateMatchStats(ctx, title, "a", both), "a save that failed can be tried again")
+	require.ErrorIs(t, p.UpdateMatchStats(ctx, title, "a", both), storage.ErrMatchSaved)
+	require.Equal(t, "1.0000", games(0))
+	require.Equal(t, "1.0000", games(1))
+
+	// The first player's next match must not let the old one count again for the second.
+	require.NoError(t, p.UpdateMatchStats(ctx, title, "b", both[:1]))
+	require.ErrorIs(t, p.UpdateMatchStats(ctx, title, "a", both), storage.ErrMatchSaved)
+	require.Equal(t, "2.0000", games(0))
+	require.Equal(t, "1.0000", games(1))
+	require.NoError(t, p.UpdateMatchStats(ctx, title, "c", both))
+	require.Equal(t, "3.0000", games(0))
 }
 
 func TestAccountProfile(t *testing.T) {

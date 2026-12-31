@@ -18,6 +18,10 @@ page keeps them clear of the operator's other services.
 | 11100 | TCP | `tsbo` | Aries directory and lobby (`@dir` names the same port) |
 | 10901 | UDP | `tsbo` | Relay for visits that fall back to ProtoMangle |
 | 6000 | UDP | `tsbo` | Relayed headset voice (the game sends voice to the peer IP it linked with) |
+| 21000, 21001 | TCP | `nbastreetv3` | Aries directory and lobby; the client opens 21001 first, over SSL 2.0 |
+| 21002 | TCP and UDP | `nbastreetv3` | ProtoMangle lookups (TCP), and probes and relayed match and voice packets (UDP); the port is sent in News document 7 |
+| 21003 | TCP | `nbastreetv3` | EA Messenger (address and port sent in News document 7) |
+| 21080 | TCP | `nbastreetv3` | News, terms and FAQ pages over HTTP |
 | 18040 | TCP | `gera` | FESL over SSL 2.0 |
 | 18041 | TCP and UDP | `gera` | Theater and its UDP endpoint discovery |
 | 18042 | TCP | `gera` | EA Messenger |
@@ -51,13 +55,15 @@ give each its own address.
 
 | Traffic | Where | How to recognize it |
 | --- | --- | --- |
-| Aries | TCP 10600, 11100, 5000, Theater and Messenger ports | every frame starts with a 12-byte header: a 4-byte ASCII command tag, a 4-byte code (status text in replies, a sequence number in FESL), and a 32-bit big-endian length including the header; the body is `KEY=value` text |
+| Aries | TCP 10600, 11100, 21000, 21003, 5000, Theater and Messenger ports | every frame starts with a 12-byte header: a 4-byte ASCII command tag, a 4-byte code (status text in replies, a sequence number in FESL), and a 32-bit big-endian length including the header; the body is `KEY=value` text |
 | FESL | TCP 18040, 18070 | an SSL 2.0 handshake (a 2-byte record header with the top bit set, then `CLIENT-HELLO`), then Aries frames whose tag is the FESL service (`fsys`, `acct`, `rank`, ...) and whose body carries `TXN=` |
 | Theater discovery | UDP 18041, 18071 | one Aries frame per datagram, tag `ECHO` |
-| ProtoMangle | TCP 3658 | HTTP `GET /getPeerAddress` with a `sessionID` cookie, or `POST /connectionStatus` |
-| ProtoMangle probes | UDP 3658 | text starting `sourceIP=` or `tag=` |
+| ProtoMangle | TCP 3658, 21002 | HTTP `GET /getPeerAddress` with a `sessionID` cookie, or `POST /connectionStatus` |
+| ProtoMangle probes | UDP 3658, 21002 | text starting `sourceIP=` or `tag=` |
 | Race traffic | UDP 3658, 3659, 9999 | anything else on these ports: opaque DirtySock CommSRP datagrams between NASCAR peers |
 | Bustin' Out visits | UDP 10901, 6000 | opaque CommSRP and voice datagrams from consoles' local ports 3658 and 6000, forwarded unchanged |
+| NBA Street V3 matches | UDP 21002 | anything but a probe: opaque match and voice datagrams, forwarded unchanged |
+| NBA Street V3 secure entry | TCP 21001 | an SSL 2.0 handshake, then Aries frames |
 | Relay control | TCP 18043, 18073 | TLS |
 | Relayed game traffic | UDP 20000-20255 and GoldenEye relay nodes | opaque peer datagrams, forwarded unchanged |
 

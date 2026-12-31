@@ -24,6 +24,7 @@ loops that services and titles share.
 | `gera` | `Demangler`: voice chat pairs | yes | Theater games | accounts, personas, account profiles, friends, blocks |
 | `tsfp` | no | yes | Theater games | accounts, personas, friends, blocks |
 | `tsbo` | `Demangler`: visit fallback pairs, with `AdmitVia` when relayed | no Messenger | rooms and visits | accounts, personas |
+| `nbastreetv3` | no: the client takes the port from the server, so the adapter answers lookups beside its relay on 21002 | yes | games and matches | accounts, personas, friends, blocks |
 | `bf2142` | no | no Messenger | sign-ins only | accounts, personas, account profiles |
 
 ## What stays in the titles
@@ -32,11 +33,12 @@ Some behavior looks alike across titles but differs in fields, reply order or
 lifetime, so it stays in `internal/games/<key>` until two titles can share a
 tested contract:
 
-- **Messenger listeners.** All three speak EA Messenger (`AUTH`, `PSET`,
+- **Messenger listeners.** All four speak EA Messenger (`AUTH`, `PSET`,
   `RGET`, `RADD`, `SEND`, ...), but NASCAR 04 uses plain Aries tags, adds
   buddies at once and replays its inbox after the roster, while GoldenEye and
   TSFP use FESL-style requests with request-and-accept friendships and
-  different presence and roster pushes. They share storage and presence.
+  different presence and roster pushes. NBA Street V3 uses plain Aries tags with
+  request-and-accept friendships. They share storage and presence.
 - **Session keys.** NASCAR binds Messenger to the live lobby connection by key
   prefix and address; GoldenEye keys follow the FESL connection with a
   reconnect grace; TSFP keys last 24 hours with per-persona limits.

@@ -22,7 +22,7 @@ if [[ "$REI_NATION_BIND" != 127.* ]]; then
 fi
 pg_port="${REI_NATION_TEST_EXTERNAL_PG_PORT:-55489}"
 export REI_NATION_PUBLIC_IP="$REI_NATION_BIND"
-export REI_NATION_GAMES=nascar04,gera,tsfp,tsbo REI_NATION_RELAY=off
+export REI_NATION_GAMES=nascar04,gera,tsfp,tsbo,nbastreetv3 REI_NATION_RELAY=off
 export REI_NATION_TSFP_RELAY_IP=''
 export REI_NATION_HEALTH_PORT="${REI_NATION_TEST_EXTERNAL_HEALTH_PORT:-58089}"
 export REI_NATION_IMAGE="$project:local"
@@ -82,7 +82,7 @@ python3 - "$workdir/stats.json" <<'PY'
 import json, sys
 doc = json.load(open(sys.argv[1]))
 assert doc["schema"] == "revival-stats/v1" and doc["service"] == "rei-nation", doc
-assert [g["slug"] for g in doc["games"]] == ["nascar04", "gera", "tsfp", "tsbo"], doc
+assert [g["slug"] for g in doc["games"]] == ["nascar04", "gera", "tsfp", "tsbo", "nbastreetv3"], doc
 assert all(g["players_online"] == 0 for g in doc["games"]), doc
 PY
 

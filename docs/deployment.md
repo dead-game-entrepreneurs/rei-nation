@@ -15,7 +15,7 @@ their defaults, and Compose passes each one explicitly.
 | `POSTGRES_PASSWORD` | required | Database password; choose a unique one. With an external database, that role's password |
 | `COMPOSE_PROFILES` | `postgres` (`.env.example`) | `postgres` runs the bundled database; empty uses `REI_NATION_DATABASE_URL` |
 | `REI_NATION_DATABASE_URL` | empty | External database URL, without its password; empty uses the bundled database |
-| `REI_NATION_GAMES` | `nascar04,gera,tsfp,tsbo` | Comma-separated title keys to run (`nascar04`, `gera`, `tsfp`, `tsbo`, and the opt-in `bf2142`) |
+| `REI_NATION_GAMES` | `nascar04,gera,tsfp,tsbo,nbastreetv3` | Comma-separated title keys to run (`nascar04`, `gera`, `tsfp`, `tsbo`, `nbastreetv3`, and the opt-in `bf2142`) |
 | `REI_NATION_BIND` | `0.0.0.0` (Compose) | IPv4 address the listeners bind to |
 | `REI_NATION_HEALTH_PORT` | `8086` | Loopback `/healthz` and [`/api/v1/stats`](services/stats.md) port |
 | `REI_NATION_PG_PORT` | `55434` | Loopback port of the bundled PostgreSQL |
@@ -189,6 +189,13 @@ demangler. Under `auto` that second answer points at the relay on UDP 10901
 (voice on UDP 6000) for consoles on distinct public addresses. `always` also
 makes the direct attempt fail, and `off` returns the peers' probed endpoints
 instead. See the [Bustin' Out notes](games/tsbo/online-map.md#relay-assessment).
+
+NBA Street V3 cannot retry, so `auto` and `always` both relay the match and
+voice packets of every match that reaches ProtoMangle through UDP 21002, and
+`off` returns the peers' probed endpoints. A match skips ProtoMangle and
+connects directly when the server sees either console at the console's own
+address, as for a console on the server's LAN or one with a public address. No
+relay mode changes that. See the [NBA Street V3 notes](games/nbastreetv3/online-map.md#relay-assessment).
 
 ### TSFP relay
 

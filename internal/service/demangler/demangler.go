@@ -34,12 +34,16 @@ type Options struct {
 	Log      *slog.Logger
 	TCP      net.Listener
 	UDP      *net.UDPConn
+	// ProbePort is where clients send probes, for a title that serves lookups and
+	// probes on its own port. Zero is Port.
+	ProbePort uint16
 }
 
 // Service answers lookups and probes for pairs admitted by titles. Clients
 // hardcode the port, so every title in the process shares one Service.
 type Service struct {
 	publicIP netip.Addr
+	port     uint16
 	log      *slog.Logger
 	tcp      net.Listener
 	udp      *net.UDPConn
@@ -89,7 +93,11 @@ func New(o Options) *Service {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{publicIP: o.PublicIP, log: log, tcp: o.TCP, udp: o.UDP,
+	port := o.ProbePort
+	if port == 0 {
+		port = Port
+	}
+	return &Service{publicIP: o.PublicIP, port: port, log: log, tcp: o.TCP, udp: o.UDP,
 		sessions: make(map[string][]*session), tags: make(map[string]slot)}
 }
 

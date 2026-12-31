@@ -1,0 +1,54 @@
+gametitle=NBA Street V3 (USA) SLUS-21126
+comment=Fixes a crash or freeze at match start, and shows the menu row that removes a player from your court.
+// The queue pump at 0x4d2cd0 checks for work before it takes the lock. This checks again after it.
+patch=1,EE,004D2D30,word,8E114DA0
+patch=1,EE,004D2D3C,word,8E074DD8
+patch=1,EE,004D2D40,word,8E024DD4
+patch=1,EE,004D2D44,word,10E20008
+patch=1,EE,004D2D48,word,00071140
+patch=1,EE,004D2D4C,word,8E044D94
+patch=1,EE,004D2D50,word,00513021
+patch=1,EE,004D2D54,word,00444821
+patch=1,EE,004D2D58,word,8CCE001C
+patch=1,EE,004D2D5C,word,8D22001C
+
+// Shows "BOOT FROM ROOM" in the player menu to the player who made the court they are in.
+// The menu script only traces its creator check. This makes the check work (0x27c1f8)...
+patch=1,EE,0027C1F8,word,27BDFFE0
+patch=1,EE,0027C1FC,word,3C02005B
+patch=1,EE,0027C200,word,FFBF0010
+patch=1,EE,0027C204,word,AFA50004
+patch=1,EE,0027C208,word,8C44F030
+patch=1,EE,0027C20C,word,0C0B7E40
+patch=1,EE,0027C210,word,03A0282D
+patch=1,EE,0027C214,word,3C03005B
+patch=1,EE,0027C218,word,8C63F030
+patch=1,EE,0027C21C,word,8FA60000
+patch=1,EE,0027C220,word,8C6310BC
+patch=1,EE,0027C224,word,8FA40004
+patch=1,EE,0027C228,word,00C33026
+patch=1,EE,0027C22C,word,2CC60001
+patch=1,EE,0027C230,word,3C050060
+patch=1,EE,0027C234,word,24A544C0
+patch=1,EE,0027C238,word,0C0F43A2
+patch=1,EE,0027C23C,word,00C23024
+patch=1,EE,0027C240,word,DFBF0010
+patch=1,EE,0027C244,word,03E00008
+patch=1,EE,0027C248,word,27BD0020
+patch=1,EE,0027C24C,word,00000000
+// ...and replaces the traces with code that adds the row. It does nothing unless the script is at its usual address.
+patch=1,EE,E00E4CA2,extended,01DBC8B0
+patch=1,EE,E00D1D73,extended,01DBC8B2
+patch=1,EE,E00C34AE,extended,01DBC914
+patch=1,EE,E00B9D12,extended,01DBC916
+patch=1,EE,21DBC8B4,extended,3D60A259
+patch=1,EE,21DBC8B8,extended,00009D12
+patch=1,EE,21DBC8BC,extended,00000054
+patch=1,EE,21DBC8C0,extended,009D34AE
+patch=1,EE,21DBC8C4,extended,0000004C
+patch=1,EE,21DBC8C8,extended,495A32AE
+patch=1,EE,21DBC8CC,extended,00009D12
+patch=1,EE,21DBC8D0,extended,00000040
+patch=1,EE,21DBC8D4,extended,B05A4BA2
+patch=1,EE,21DBC8D8,extended,00009965
+patch=1,EE,21DBC8DC,extended,00000034
