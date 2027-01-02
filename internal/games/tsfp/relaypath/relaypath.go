@@ -1,13 +1,15 @@
-// Package relaypath tracks where each member of a TSFP relay room sends from.
-//
-// A room gives every member one relay port that stands for them. A router with
-// destination-dependent mapping uses a new public port toward each relay port,
-// so the relay learns, per port, the source each member uses there and answers
-// the member from that port at that address. See
-// docs/games/tsfp/online-map.md#relay-assessment.
+// Package relaypath learns, per relay port, the source each relay room member
+// sends from. See docs/games/tsfp/online-map.md#relay-assessment.
 package relaypath
 
-import "net/netip"
+import (
+	"net/netip"
+	"time"
+)
+
+// RebindAfter is how long a learned source must be quiet before another port
+// at the same public IP may take its place.
+const RebindAfter = 10 * time.Second
 
 // Room holds one relay room's addressing. Callers serialize access.
 type Room[K comparable] struct {
@@ -15,9 +17,14 @@ type Room[K comparable] struct {
 }
 
 type peer[K comparable] struct {
-	hint   netip.AddrPort       // Theater's observation when the member was added
-	latest netip.AddrPort       // the last source seen from the member on any port
-	toward map[K]netip.AddrPort // the source it uses toward another member's port
+	hint   netip.AddrPort // Theater's observation when the member was added
+	latest netip.AddrPort // the last source seen from the member on any port
+	toward map[K]source   // the source it uses toward another member's port
+}
+
+type source struct {
+	from  netip.AddrPort
+	heard time.Time
 }
 
 // Set adds a member or updates its Theater observation. A new public IP
@@ -30,7 +37,7 @@ func (r *Room[K]) Set(key K, hint netip.AddrPort) {
 		p.hint = hint
 		return
 	}
-	r.peers[key] = &peer[K]{hint: hint, toward: make(map[K]netip.AddrPort)}
+	r.peers[key] = &peer[K]{hint: hint, toward: make(map[K]source)}
 }
 
 // Remove forgets a member and every source learned toward its port.
@@ -49,18 +56,24 @@ func (r *Room[K]) Hint(key K) netip.AddrPort {
 	return netip.AddrPort{}
 }
 
-// Sender finds the member that sent from `from` to target's port: by the
-// source learned there, else by Theater's observation, else by public IP. Two
-// members behind one IP are told apart only while one has not used this port.
-func (r *Room[K]) Sender(target K, from netip.AddrPort) (K, bool) {
+// Sender finds who sent from `from` to target's port: by learned source, else,
+// among members not active on that port, by Theater's observation or public IP.
+func (r *Room[K]) Sender(target K, from netip.AddrPort, now time.Time) (K, bool) {
 	var zero K
-	if key, n := r.match(target, func(p *peer[K]) bool { return p.toward[target] == from }); n == 1 {
+	if key, n := r.match(target, func(p *peer[K]) bool {
+		s, ok := p.toward[target]
+		return ok && s.from == from
+	}); n == 1 {
 		return key, true
 	}
-	if key, n := r.match(target, func(p *peer[K]) bool { return p.hint == from }); n == 1 {
+	idle := func(p *peer[K]) bool {
+		s, ok := p.toward[target]
+		return !ok || now.Sub(s.heard) >= RebindAfter
+	}
+	if key, n := r.match(target, func(p *peer[K]) bool { return idle(p) && p.hint == from }); n == 1 {
 		return key, true
 	}
-	if key, n := r.match(target, func(p *peer[K]) bool { return p.hint.Addr() == from.Addr() }); n == 1 {
+	if key, n := r.match(target, func(p *peer[K]) bool { return idle(p) && p.hint.Addr() == from.Addr() }); n == 1 {
 		return key, true
 	}
 	if key, n := r.match(target, func(p *peer[K]) bool {
@@ -83,19 +96,17 @@ func (r *Room[K]) match(target K, ok func(*peer[K]) bool) (K, int) {
 	return found, n
 }
 
-// Heard records that sender used `from` toward target's port. It reports
-// whether that source is new for the pair.
-func (r *Room[K]) Heard(sender, target K, from netip.AddrPort) bool {
+// Heard records that sender used `from` toward target's port at now. It
+// reports whether that source is new for the pair.
+func (r *Room[K]) Heard(sender, target K, from netip.AddrPort, now time.Time) bool {
 	p := r.peers[sender]
 	if p == nil {
 		return false
 	}
 	p.latest = from
-	if p.toward[target] == from {
-		return false
-	}
-	p.toward[target] = from
-	return true
+	fresh := p.toward[target].from != from
+	p.toward[target] = source{from: from, heard: now}
+	return fresh
 }
 
 // Address is where to send to key from via's relay port: the source key uses
@@ -105,8 +116,8 @@ func (r *Room[K]) Address(key, via K) netip.AddrPort {
 	if p == nil {
 		return netip.AddrPort{}
 	}
-	if from, ok := p.toward[via]; ok {
-		return from
+	if s, ok := p.toward[via]; ok {
+		return s.from
 	}
 	if p.latest.IsValid() {
 		return p.latest

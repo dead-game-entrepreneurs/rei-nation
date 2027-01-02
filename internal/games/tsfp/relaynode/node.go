@@ -444,13 +444,13 @@ func (n *Node) forward(r *room, key string, target *member, from netip.AddrPort,
 	if r.closed || target.closed {
 		return
 	}
-	senderKey, ok := r.path.Sender(key, from)
+	now := time.Now()
+	senderKey, ok := r.path.Sender(key, from, now)
 	sender := r.members[senderKey]
 	if !ok || sender == nil {
 		r.bad++
 		return
 	}
-	now := time.Now()
 	sender.budget = min(burstBytes, sender.budget+now.Sub(sender.refilled).Seconds()*bytesPerSecond)
 	sender.refilled = now
 	if sender.budget < float64(len(data)) {
@@ -459,7 +459,7 @@ func (n *Node) forward(r *room, key string, target *member, from netip.AddrPort,
 	}
 	sender.budget -= float64(len(data))
 	r.last = now
-	if r.path.Heard(senderKey, key, from) && from != r.path.Hint(senderKey) {
+	if r.path.Heard(senderKey, key, from, now) && from != r.path.Hint(senderKey) {
 		n.log.Info("relay member source learned", "room", r.id, "member", senderKey, "toward", key)
 	}
 	_, _ = sender.socket.WriteToUDPAddrPort(data, r.path.Address(key, senderKey))

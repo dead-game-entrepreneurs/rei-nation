@@ -48,15 +48,15 @@ type routeFacts struct {
 	mode          string
 	host, guest   netip.Addr
 	matchRelayed  bool
+	oneGuestSeat  bool // the match was created for two players
 	hostProbed    bool // the relay's probe of the host's current endpoint finished
 	hostAccepts   bool // and the host answered it
 	guestObserved bool // Theater saw the guest's ECHO
 	guestKeptPort bool // from the port the guest declared
 }
 
-// relayRouteFor picks a join's route and the reason for the log. Direct needs
-// a host that answers unsolicited packets and a guest whose router kept its
-// game port; see docs/games/tsfp/online-map.md#relay-assessment.
+// relayRouteFor picks a join's route and the reason for the log; see
+// docs/games/tsfp/online-map.md#relay-assessment.
 func relayRouteFor(f routeFacts) (relayRoute, string) {
 	switch {
 	case f.host == f.guest:
@@ -65,6 +65,8 @@ func relayRouteFor(f routeFacts) (relayRoute, string) {
 		return forcedRelay, "relay_always"
 	case f.matchRelayed:
 		return forcedRelay, "match_relayed"
+	case !f.oneGuestSeat:
+		return forcedRelay, "more_guest_seats"
 	case !f.hostProbed:
 		return forcedRelay, "host_not_probed"
 	case !f.hostAccepts:
@@ -77,16 +79,24 @@ func relayRouteFor(f routeFacts) (relayRoute, string) {
 	return direct, "host_accepts_guest_kept_port"
 }
 
-func (t *theater) joinRelay(g *match, pid int, endpoint netip.AddrPort, observed, keptPort bool) (netip.AddrPort, relayRoute, error) {
+func (t *theater) joinRelay(g *match, pid int, endpoint netip.AddrPort, observed, keptPort bool) (addr netip.AddrPort, route relayRoute, err error) {
+	reason, failed := "relay_off", false
+	defer func() {
+		t.note("TSFP join route", "gid", g.id, "pid", pid, "relayed", route == forcedRelay,
+			"reason", reason, "relay_failed", failed)
+	}()
 	available := t.relayHub != nil && t.relayHub.available() || t.relayHub == nil && t.relayIP.IsValid()
+	if !available && t.relayMode != "off" {
+		reason = "relay_unavailable"
+	}
 	if !available || t.relayMode == "off" {
 		return endpoint, direct, nil
 	}
 	host := t.endpoint(g.owner, g.external)
-	route, reason := relayRouteFor(routeFacts{mode: t.relayMode, host: host.Addr(), guest: endpoint.Addr(),
-		matchRelayed: g.relay != nil, hostProbed: g.relayProbed && g.relayProbeAddr == host,
-		hostAccepts: g.relayReachable, guestObserved: observed, guestKeptPort: keptPort})
-	t.note("TSFP join route", "game", g.id, "pid", pid, "relayed", route == forcedRelay, "reason", reason)
+	route, reason = relayRouteFor(routeFacts{mode: t.relayMode, host: host.Addr(), guest: endpoint.Addr(),
+		matchRelayed: g.relay != nil, oneGuestSeat: g.capacity <= 2,
+		hostProbed: g.relayProbed && g.relayProbeAddr == host, hostAccepts: g.relayReachable,
+		guestObserved: observed, guestKeptPort: keptPort})
 	if route == direct {
 		return endpoint, direct, nil
 	}
@@ -98,8 +108,9 @@ func (t *theater) joinRelay(g *match, pid int, endpoint netip.AddrPort, observed
 			// The game treats packets from the Theater IP as control traffic.
 			room = &relayRoom{ip: t.relayIP, members: make(map[int]*relayMember)}
 		}
-		if room.add(1, t.endpoint(g.owner, g.external)) != nil {
+		if room.add(1, host) != nil {
 			room.close()
+			failed = true
 			return endpoint, direct, nil
 		}
 		for otherPID, p := range g.players {
@@ -108,6 +119,7 @@ func (t *theater) joinRelay(g *match, pid int, endpoint netip.AddrPort, observed
 			}
 			if room.add(otherPID, t.endpoint(p.client, p.endpoint)) != nil {
 				room.close()
+				failed = true
 				return endpoint, direct, nil
 			}
 		}
@@ -116,6 +128,7 @@ func (t *theater) joinRelay(g *match, pid int, endpoint netip.AddrPort, observed
 		if g.relay == nil {
 			room.close()
 		}
+		failed = true
 		if errors.Is(err, errRelayRoomLost) {
 			return endpoint, direct, err
 		}
@@ -283,18 +296,18 @@ func (r *relayRoom) forward(pid int, target *relayMember, from netip.AddrPort, d
 	if target.closed {
 		return
 	}
-	senderPID, ok := r.path.Sender(pid, from)
+	now := time.Now()
+	senderPID, ok := r.path.Sender(pid, from, now)
 	sender := r.members[senderPID]
 	if !ok || sender == nil {
 		return
 	}
-	now := time.Now()
 	sender.budget = min(1<<20, sender.budget+now.Sub(sender.last).Seconds()*(512<<10))
 	sender.last = now
 	if sender.budget < float64(len(data)) {
 		return
 	}
 	sender.budget -= float64(len(data))
-	r.path.Heard(senderPID, pid, from)
+	r.path.Heard(senderPID, pid, from, now)
 	_, _ = sender.socket.WriteToUDPAddrPort(data, r.path.Address(pid, senderPID))
 }

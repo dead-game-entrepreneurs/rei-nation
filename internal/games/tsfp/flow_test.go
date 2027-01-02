@@ -89,8 +89,8 @@ func TestRelayProbeTargetChangeClearsStaleReachability(t *testing.T) {
 func TestRelayRouteSelection(t *testing.T) {
 	host := netip.MustParseAddr("198.51.100.10")
 	guest := netip.MustParseAddr("203.0.113.20")
-	open := routeFacts{mode: "auto", host: host, guest: guest, hostProbed: true, hostAccepts: true,
-		guestObserved: true, guestKeptPort: true}
+	open := routeFacts{mode: "auto", host: host, guest: guest, oneGuestSeat: true, hostProbed: true,
+		hostAccepts: true, guestObserved: true, guestKeptPort: true}
 	for _, test := range []struct {
 		name   string
 		change func(*routeFacts)
@@ -101,6 +101,7 @@ func TestRelayRouteSelection(t *testing.T) {
 		{"same public IP", func(f *routeFacts) { f.guest, f.mode = host, "always" }, direct, "same_public_ip"},
 		{"always", func(f *routeFacts) { f.mode = "always" }, forcedRelay, "relay_always"},
 		{"match already relayed", func(f *routeFacts) { f.matchRelayed = true }, forcedRelay, "match_relayed"},
+		{"more guest seats", func(f *routeFacts) { f.oneGuestSeat = false }, forcedRelay, "more_guest_seats"},
 		{"host not probed yet", func(f *routeFacts) { f.hostProbed, f.hostAccepts = false, false }, forcedRelay, "host_not_probed"},
 		{"host filters", func(f *routeFacts) { f.hostAccepts = false }, forcedRelay, "host_filters"},
 		{"guest never echoed", func(f *routeFacts) { f.guestObserved, f.guestKeptPort = false, false }, forcedRelay, "guest_not_observed"},
@@ -134,7 +135,7 @@ func TestTheaterRelaysUnprobedHostAcrossRemappedPorts(t *testing.T) {
 	}
 	hostUDP, guestUDP := testUDP(t, "127.0.0.2"), testUDP(t, "127.0.0.3")
 	hostPort := strconv.Itoa(int(hostUDP.LocalAddr().(*net.UDPAddr).Port))
-	host.send("CGAM", "TID", "2", "LID", "1", "MAX-PLAYERS", "4", "PORT", hostPort)
+	host.send("CGAM", "TID", "2", "LID", "1", "MAX-PLAYERS", "2", "PORT", hostPort)
 	gid := host.expect("CGAM", "TID", "2")["GID"]
 	host.send("EGAM", "TID", "3", "LID", "1", "GID", gid, "PORT", hostPort)
 	host.expect("EGAM", "TID", "3")
@@ -168,6 +169,75 @@ func TestTheaterRelaysUnprobedHostAcrossRemappedPorts(t *testing.T) {
 	data, from = receiveUDP(t, guestUDP)
 	require.Equal(t, "host reply", string(data), "reply did not reach the guest's remapped port")
 	require.Equal(t, hostRelay, from)
+}
+
+// A guest whose router kept its port goes direct only when no later guest can
+// join; otherwise a remapped guest would be relayed beside a direct one.
+func TestTheaterGoesDirectOnlyInTwoSeatMatches(t *testing.T) {
+	for _, test := range []struct {
+		seats       string
+		guest, host string // the addresses each side is handed
+		reason      string
+	}{
+		{"2", "127.0.0.3", "127.0.0.2", "reason=host_accepts_guest_kept_port"},
+		{"4", "127.0.0.22", "127.0.0.22", "reason=more_guest_seats"},
+	} {
+		t.Run(test.seats+" seats", func(t *testing.T) {
+			ln := loopbackListener(t)
+			keys := &loginKeys{keys: make(map[string]sessionKey)}
+			theater := newTheater(keys, netip.MustParseAddr("127.0.0.22"), "auto")
+			for range cap(theater.probeSlots) {
+				theater.probeSlots <- struct{}{} // probe results are set below
+			}
+			var logs lockedBuffer
+			theater.log = slog.New(slog.NewTextHandler(&logs, nil))
+			runListener(t, ln, theater)
+			wires := []testWire{dialWireFrom(t, ln, "127.0.0.2"), dialWireFrom(t, ln, "127.0.0.3"), dialWireFrom(t, ln, "127.0.0.4")}
+			for i, c := range wires {
+				c.send("USER", "TID", "1", "LKEY", keys.issue(storage.Persona{ID: int64(i + 1), Name: "Synthetic" + strconv.Itoa(i)}))
+				c.expect("USER", "TID", "1")
+			}
+			host, kept, remapped := wires[0], wires[1], wires[2]
+			host.send("CGAM", "TID", "2", "LID", "1", "MAX-PLAYERS", test.seats, "PORT", "3000")
+			gid := host.expect("CGAM", "TID", "2")["GID"]
+			host.send("EGAM", "TID", "3", "LID", "1", "GID", gid, "PORT", "3000")
+			host.expect("EGAM", "TID", "3")
+			host.expect("EGRQ", "PID", "1")
+			host.send("EGRS", "PID", "1", "ALLOWED", "1")
+			host.expect("EGEG", "PID", "1")
+
+			id, err := strconv.Atoi(gid)
+			require.NoError(t, err)
+			theater.mu.Lock()
+			g := theater.games[id]
+			g.relayProbeAddr = theater.endpoint(g.owner, g.external)
+			g.relayProbed, g.relayReachable = true, true
+			for c, s := range theater.sessions {
+				if c.Addr() == netip.MustParseAddr("127.0.0.3") {
+					s.endpoint = netip.MustParseAddrPort("127.0.0.3:3000") // its ECHO kept the port
+				}
+			}
+			theater.mu.Unlock()
+
+			kept.send("EGAM", "TID", "2", "LID", "1", "GID", gid, "PORT", "3000")
+			kept.expect("EGAM", "TID", "2")
+			request := host.expect("EGRQ", "IP", test.guest)
+			host.send("EGRS", "PID", request["PID"], "ALLOWED", "1")
+			kept.expect("EGEG", "I", test.host)
+			require.EventuallyWithT(t, func(c *assert.CollectT) {
+				assert.Contains(c, logs.String(), test.reason)
+			}, time.Second, 5*time.Millisecond, "route reason was not logged")
+			if test.seats == "2" {
+				return
+			}
+			remapped.send("EGAM", "TID", "2", "LID", "1", "GID", gid, "PORT", "3000")
+			remapped.expect("EGAM", "TID", "2")
+			host.expect("EGRQ", "IP", "127.0.0.22")
+			require.EventuallyWithT(t, func(c *assert.CollectT) {
+				assert.Contains(c, logs.String(), "reason=match_relayed")
+			}, time.Second, 5*time.Millisecond, "second guest was not relayed with the first")
+		})
+	}
 }
 
 func dialWireFrom(t *testing.T, ln net.Listener, ip string) testWire {

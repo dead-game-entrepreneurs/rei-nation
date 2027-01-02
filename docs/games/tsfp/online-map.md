@@ -96,11 +96,12 @@ address on the Theater host is insufficient. Each admitted relay member gets a
 UDP port that represents them to the other players.
 
 Theater picks each join's route before it hands the consoles their peer
-addresses, and logs it as `TSFP join route` with a reason:
+addresses, and logs the route taken as `TSFP join route` with a reason
+(`relay_failed` marks a relayed route that fell back to direct):
 
 | `REI_NATION_RELAY` | Route |
 | --- | --- |
-| `auto` | Direct only when the relay's probe showed the host answers unsolicited packets and the guest's `ECHO` came from the port it declared. Otherwise, including while the host is unprobed, the relay. Once a match has a relay room, later guests use it too |
+| `auto` | Direct only in a match created for two players (`MAX-PLAYERS` 2), when the relay's probe showed the host answers unsolicited packets and the guest's `ECHO` came from the port it declared. Otherwise, including while the host is unprobed, the relay. Once a match has a relay room, later guests use it too |
 | `always` | The relay for every join between distinct public addresses |
 | `off` | Direct |
 
@@ -138,7 +139,12 @@ measures two things that predict this:
   showed 32 of 37 joins entering when the ports matched and 6 of 29 when they
   did not.
 
-Any join that fails either test is relayed. Relaying does not depend on either
+Any join that fails either test is relayed, and so is every join to a match
+with more than one guest seat. A later guest could fail the tests, and the host
+gives each guest the others' addresses as it knows them, so a direct guest and
+a relayed guest might not reach each other. `MAX-PLAYERS` is fixed when the
+match is created, so a two-player match can never take a second guest.
+Relaying does not depend on either
 router: on `EGRQ` the host probes the guest's relay port, which opens the
 host's router toward it, and the guest probes the host's relay port after
 `EGEG`. Each relay port stands for one member, so every player sees each other
@@ -150,19 +156,24 @@ datagram is matched to a member by the source last seen from it at that port,
 then by Theater's observation, then by public IP, and the relay answers the
 member at the source it used toward that port. A router that maps each
 destination to a new port therefore works, in a mesh too. Only the room's
-public IPs are accepted. Two members behind one IP are told apart while one of
-them has not yet used a port; after both have, a third new port at that IP is
-dropped rather than guessed. Another device at a member's public IP (carrier
-NAT) could send into the room as that member.
+public IPs are accepted.
 
-A match whose host is verified open but whose later guest rewrites ports mixes
-direct and relayed players. The host gives each guest the others' addresses as
-it knows them, so a direct guest and a relayed guest may not reach each other;
-the relay cannot fix that without every player relayed. `always` avoids it.
+Once a member's source at a port is learned, another port at that IP is not
+accepted there until the learned source has been quiet for ten seconds
+(`RebindAfter`), which still lets a rebound mapping recover. Game traffic is
+continuous, so another device at a member's public IP (carrier NAT) can pose as
+that member only while the member is quiet.
+
+Two members behind one IP are told apart by Theater's observation, or while one
+of them has not yet used a port. If both reach a port from ports Theater did not
+observe before either is heard there, neither is accepted, so the second
+shared-IP guest must join after the first has started play. After both are
+heard, a third new port at that IP is dropped rather than guessed.
 
 Verified: loopback tests cover the route choice, a remapped guest and host
-port through both relays, and a Theater join relayed while the host is
-unprobed. Not yet verified on consoles: a relayed match through a router that
+port through both relays, a Theater join relayed while the host is unprobed,
+and a port-keeping guest relayed in a four-seat match so that a later remapped
+guest shares its room. Not yet verified on consoles: a relayed match through a router that
 remaps ports, and direct play under `auto` between two open routers.
 
 ## Cutover and website

@@ -199,11 +199,12 @@ relay mode changes that. See the [NBA Street V3 notes](games/nbastreetv3/online-
 
 ### TSFP relay
 
-Under `auto`, TSFP plays direct only when the relay's probe shows the host
-accepts unsolicited packets and the guest's router kept its game port; every
-other join between distinct public addresses is relayed. The relay learns each
-player's source per relay port, so routers that use a new port for each
-destination work. Consoles on one address play direct. See the
+Under `auto`, TSFP plays direct only in a two-player match whose host the
+relay's probe shows accepts unsolicited packets and whose guest's router kept
+its game port; every other join between distinct public addresses is relayed.
+The relay learns each player's source per relay port, so routers that use a new
+port for each destination work, except that two guests behind one address must
+not start at the same moment. Consoles on one address play direct. See the
 [TSFP relay assessment](games/tsfp/online-map.md#relay-assessment). If the remote relay restarts or expires an
 active room, Rei Nation tears that match down so players rematch with current
 relay ports.
