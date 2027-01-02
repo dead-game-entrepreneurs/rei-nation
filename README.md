@@ -119,8 +119,10 @@ no names or addresses, for a website to read over loopback.
 The stock clients accept one peer endpoint per attempt and cannot retry
 through a relay after a direct failure, so the server picks the route before
 handing peers to each other. `REI_NATION_RELAY` chooses it: `auto` (default)
-relays peers on distinct public addresses once the host's mapping is verified,
-`always` relays whenever the peers' addresses differ (for Internet play), and
+picks per title from what the server measures (TSFP plays direct only in
+two-player matches, with a host that accepts unsolicited packets and a guest
+whose router kept its port,
+[relay assessment](docs/games/tsfp/online-map.md#relay-assessment)), `always` relays whenever the peers' addresses differ (for Internet play), and
 `off` keeps play direct. The Sims Bustin' Out is the exception: it retries
 through the demangler after a failed direct link, so `auto` sends only that
 retry through the relay. NBA Street V3 cannot retry, so `auto` relays every

@@ -22,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/tsfp/relaypath"
 )
 
 const maxDatagram = 2048
@@ -54,13 +56,13 @@ type room struct {
 	node                    *Node
 	id                      string
 	members                 map[string]*member
+	path                    relaypath.Room[string]
 	last                    time.Time
 	forwarded, dropped, bad uint64
 	closed                  bool
 }
 
 type member struct {
-	endpoint netip.AddrPort
 	socket   *net.UDPConn
 	budget   float64
 	refilled time.Time
@@ -359,10 +361,10 @@ func (n *Node) add(id string, raw members) (map[string]int, error) {
 		return nil, errors.New("relay room is full")
 	}
 	var addedKeys []string
-	updates := make(map[*member]netip.AddrPort)
+	updates := make(map[string]netip.AddrPort)
 	for key, endpoint := range members {
-		if existing := r.members[key]; existing != nil {
-			updates[existing] = endpoint
+		if r.members[key] != nil {
+			updates[key] = endpoint
 			continue
 		}
 		socket, port, err := n.openSocket()
@@ -370,6 +372,7 @@ func (n *Node) add(id string, raw members) (map[string]int, error) {
 			for _, addedKey := range addedKeys {
 				added := r.members[addedKey]
 				delete(r.members, addedKey)
+				r.path.Remove(addedKey)
 				port := added.socket.LocalAddr().(*net.UDPAddr).AddrPort().Port()
 				delete(n.usedPorts, port)
 				added.closed = true
@@ -380,15 +383,15 @@ func (n *Node) add(id string, raw members) (map[string]int, error) {
 			}
 			return nil, err
 		}
-		m := &member{endpoint: endpoint, socket: socket,
-			budget: burstBytes, refilled: time.Now()}
+		m := &member{socket: socket, budget: burstBytes, refilled: time.Now()}
 		r.members[key] = m
+		r.path.Set(key, endpoint)
 		addedKeys = append(addedKeys, key)
 		n.usedPorts[port] = m
-		go n.receive(r, m, port)
+		go n.receive(r, key, m, port)
 	}
-	for existing, endpoint := range updates {
-		existing.endpoint = endpoint
+	for key, endpoint := range updates {
+		r.path.Set(key, endpoint)
 	}
 	r.last = time.Now()
 	ports := make(map[string]int, len(r.members))
@@ -415,7 +418,7 @@ func (n *Node) openSocket() (*net.UDPConn, uint16, error) {
 	return nil, 0, errors.New("no relay port is available")
 }
 
-func (n *Node) receive(r *room, target *member, port uint16) {
+func (n *Node) receive(r *room, key string, target *member, port uint16) {
 	defer func() {
 		n.mu.Lock()
 		if n.usedPorts[port] == target {
@@ -430,32 +433,24 @@ func (n *Node) receive(r *room, target *member, port uint16) {
 			return
 		}
 		if size > 0 && size <= maxDatagram {
-			n.forward(r, target, from, data[:size])
+			n.forward(r, key, target, from, data[:size])
 		}
 	}
 }
 
-func (n *Node) forward(r *room, target *member, from netip.AddrPort, data []byte) {
+func (n *Node) forward(r *room, key string, target *member, from netip.AddrPort, data []byte) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if r.closed || target.closed {
 		return
 	}
-	var sender *member
-	for _, candidate := range r.members {
-		if candidate != target && candidate.endpoint == from {
-			if sender != nil {
-				r.bad++
-				return
-			}
-			sender = candidate
-		}
-	}
-	if sender == nil {
+	now := time.Now()
+	senderKey, ok := r.path.Sender(key, from, now)
+	sender := r.members[senderKey]
+	if !ok || sender == nil {
 		r.bad++
 		return
 	}
-	now := time.Now()
 	sender.budget = min(burstBytes, sender.budget+now.Sub(sender.refilled).Seconds()*bytesPerSecond)
 	sender.refilled = now
 	if sender.budget < float64(len(data)) {
@@ -464,7 +459,10 @@ func (n *Node) forward(r *room, target *member, from netip.AddrPort, data []byte
 	}
 	sender.budget -= float64(len(data))
 	r.last = now
-	_, _ = sender.socket.WriteToUDPAddrPort(data, target.endpoint)
+	if r.path.Heard(senderKey, key, from, now) && from != r.path.Hint(senderKey) {
+		n.log.Info("relay member source learned", "room", r.id, "member", senderKey, "toward", key)
+	}
+	_, _ = sender.socket.WriteToUDPAddrPort(data, r.path.Address(key, senderKey))
 	r.forwarded++
 }
 
@@ -478,6 +476,7 @@ func (n *Node) remove(id string, raw members) {
 	for key := range raw {
 		if m := r.members[key]; m != nil {
 			delete(r.members, key)
+			r.path.Remove(key)
 			m.closed = true
 			m.socket.Close()
 		}
