@@ -76,35 +76,49 @@ func TestFailedBatchPreservesExistingEndpoint(t *testing.T) {
 		"1": {"127.0.0.2", float64(4000)}, "2": {"127.0.0.3", float64(3000)},
 	})
 	require.Error(t, err, "batch unexpectedly fit on one relay port")
-	require.Equal(t, original, node.rooms["room"].members["1"].endpoint, "existing endpoint changed after rollback")
+	require.Equal(t, original, node.rooms["room"].path.Hint("1"), "existing endpoint changed after rollback")
 }
 
-func TestForwardRejectsUnregisteredSourcePort(t *testing.T) {
+func TestForwardLearnsRemappedPortsAndRejectsStrangers(t *testing.T) {
 	node := testNode(t, 23300, 23301)
 	host := testSocket(t, "127.0.0.2")
-	attacker := testSocket(t, "127.0.0.2")
 	guest := testSocket(t, "127.0.0.3")
+	stranger := testSocket(t, "127.0.0.4")
 	defer host.Close()
-	defer attacker.Close()
 	defer guest.Close()
+	defer stranger.Close()
+	// Theater saw the host at another port, as behind a router that remaps
+	// toward each destination.
 	ports, err := node.add("room", members{
-		"host": socketTarget(host), "guest": socketTarget(guest),
+		"host": {"127.0.0.2", float64(1)}, "guest": socketTarget(guest),
 	})
 	require.NoError(t, err)
 	defer node.close("room")
-	target := netip.AddrPortFrom(node.bind, uint16(ports["guest"]))
-	_, err = attacker.WriteToUDPAddrPort([]byte("unregistered"), target)
+	hostPort := netip.AddrPortFrom(node.bind, uint16(ports["host"]))
+	guestPort := netip.AddrPortFrom(node.bind, uint16(ports["guest"]))
+
+	_, err = stranger.WriteToUDPAddrPort([]byte("stranger"), guestPort)
 	require.NoError(t, err)
 	require.NoError(t, guest.SetReadDeadline(time.Now().Add(150*time.Millisecond)))
 	var data [32]byte
 	_, _, err = guest.ReadFromUDPAddrPort(data[:])
-	require.Error(t, err, "forwarded a datagram from an unregistered source port")
-	_, err = host.WriteToUDPAddrPort([]byte("registered"), target)
+	require.Error(t, err, "forwarded a datagram from outside the room")
+
+	_, err = host.WriteToUDPAddrPort([]byte("from host"), guestPort)
 	require.NoError(t, err)
 	require.NoError(t, guest.SetReadDeadline(time.Now().Add(time.Second)))
-	size, _, err := guest.ReadFromUDPAddrPort(data[:])
+	size, from, err := guest.ReadFromUDPAddrPort(data[:])
 	require.NoError(t, err)
-	require.Equal(t, "registered", string(data[:size]), "registered datagram")
+	require.Equal(t, "from host", string(data[:size]))
+	require.Equal(t, hostPort, from, "guest saw the host somewhere but its relay port")
+
+	_, err = guest.WriteToUDPAddrPort([]byte("reply"), hostPort)
+	require.NoError(t, err)
+	require.NoError(t, host.SetReadDeadline(time.Now().Add(time.Second)))
+	size, from, err = host.ReadFromUDPAddrPort(data[:])
+	require.NoError(t, err, "reply did not reach the host's learned port")
+	require.Equal(t, "reply", string(data[:size]))
+	require.Equal(t, guestPort, from)
 }
 
 func testNode(t *testing.T, first, last uint16) *Node {

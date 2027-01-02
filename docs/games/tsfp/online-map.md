@@ -11,7 +11,7 @@ The `tsfp` adapter targets the US retail PS2 release (`SLUS-21148`).
 | Messenger friends, presence and offline messages | 🧪 covered by automated tests |
 | Map sharing, ratings and persona statistics | 🧪 covered by automated tests |
 | Direct play on a LAN | 🧪 ready for a two-console test |
-| Internet play and the optional UDP relay | 🧪 awaiting WAN and NAT-compatibility tests |
+| Internet play and the UDP relay | 🧪 awaiting WAN and NAT-compatibility tests |
 
 The adapter uses the retail client's SSLv2 transport. The server image ships
 the FESL certificate and key the client expects under `/tsfp-certs`.
@@ -95,11 +95,17 @@ from the advertised Theater address as control traffic, so a container-only
 address on the Theater host is insufficient. Each admitted relay member gets a
 UDP port that represents them to the other players.
 
-With an address configured, `REI_NATION_RELAY=always` uses the relay for joins
-between distinct public addresses. In `auto`, Theater probes the host from the
-relay address and uses the relay only after a verified response. Set `off` for
-direct play only. The stock client has no automatic relay retry after Theater
-hands off an endpoint.
+Theater picks each join's route before it hands the consoles their peer
+addresses, and logs it as `TSFP join route` with a reason:
+
+| `REI_NATION_RELAY` | Route |
+| --- | --- |
+| `auto` | Direct only when the relay's probe showed the host answers unsolicited packets and the guest's `ECHO` came from the port it declared. Otherwise, including while the host is unprobed, the relay. Once a match has a relay room, later guests use it too |
+| `always` | The relay for every join between distinct public addresses |
+| `off` | Direct |
+
+Consoles on one public address always play direct. See the
+[relay assessment](#relay-assessment) for why these signals decide.
 
 The relay may run on a separate host. Configure the control certificate, key,
 and hashed token registry on Theater, then run `cmd/tsfp-relay` with its
@@ -107,6 +113,57 @@ plaintext token file and pinned control certificate. The node initiates the TLS
 connection on TCP 18073; Theater accepts only the registered name, token digest,
 declared public IP, and source IP. Live rooms remain open across a brief control
 reconnect and expire after three minutes without game traffic.
+
+### Relay assessment
+
+The stock client takes one peer endpoint per join. When its direct probes
+fail it retries once, at the host's alternate (`INT-IP`, `0x5A6428`). The
+original server's notes tie the client's peer admission to a strict source
+check (`0x5F8180`), so a host would likely refuse a guest arriving from a relay
+port it was never told about. That retry is untested and not relied on: the
+route is chosen before the handoff.
+
+A direct join needs the guest's probes to get into the host's network and the
+host's replies to come back from the address the guest was given. Theater
+measures two things that predict this:
+
+- **The host accepts unsolicited packets.** After `CGAM`, and again on a join
+  when the host's endpoint changed, the relay sends a `PROB` to the host's
+  endpoint from an address the host never sent to. An answer means the host's
+  router does not filter by remote address, so the guest's probes reach it.
+- **The guest's router kept its port.** The guest's `ECHO` to Theater UDP
+  18071 came from the game port it declared in `EGAM`. A router that rewrites
+  ports usually picks a new one for each destination, so the port Theater saw
+  would not be the one the host sees. The original server's incident logs
+  showed 32 of 37 joins entering when the ports matched and 6 of 29 when they
+  did not.
+
+Any join that fails either test is relayed. Relaying does not depend on either
+router: on `EGRQ` the host probes the guest's relay port, which opens the
+host's router toward it, and the guest probes the host's relay port after
+`EGEG`. Each relay port stands for one member, so every player sees each other
+player at one fixed address, as the client's source check requires.
+
+The relay learns where each member sends from, per relay port
+([`relaypath`](../../../internal/games/tsfp/relaypath/relaypath.go)). A
+datagram is matched to a member by the source last seen from it at that port,
+then by Theater's observation, then by public IP, and the relay answers the
+member at the source it used toward that port. A router that maps each
+destination to a new port therefore works, in a mesh too. Only the room's
+public IPs are accepted. Two members behind one IP are told apart while one of
+them has not yet used a port; after both have, a third new port at that IP is
+dropped rather than guessed. Another device at a member's public IP (carrier
+NAT) could send into the room as that member.
+
+A match whose host is verified open but whose later guest rewrites ports mixes
+direct and relayed players. The host gives each guest the others' addresses as
+it knows them, so a direct guest and a relayed guest may not reach each other;
+the relay cannot fix that without every player relayed. `always` avoids it.
+
+Verified: loopback tests cover the route choice, a remapped guest and host
+port through both relays, and a Theater join relayed while the host is
+unprobed. Not yet verified on consoles: a relayed match through a router that
+remaps ports, and direct play under `auto` between two open routers.
 
 ## Cutover and website
 

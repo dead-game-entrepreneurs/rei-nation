@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dead-game-entrepreneurs/rei-nation/internal/games/tsfp/relaypath"
 	"github.com/dead-game-entrepreneurs/rei-nation/internal/protocol/aries"
 )
 
@@ -25,14 +26,14 @@ type relayRoom struct {
 	mu      sync.Mutex
 	ip      netip.Addr
 	members map[int]*relayMember
+	path    relaypath.Room[int]
 }
 
 type relayMember struct {
-	socket   *net.UDPConn
-	endpoint netip.AddrPort
-	budget   float64
-	last     time.Time
-	closed   bool
+	socket *net.UDPConn
+	budget float64
+	last   time.Time
+	closed bool
 }
 
 type relaySession interface {
@@ -42,23 +43,50 @@ type relaySession interface {
 	close()
 }
 
-func relayRouteFor(mode string, available, reachable bool, host, guest netip.Addr) relayRoute {
-	if !available || host == guest {
-		return direct
-	}
-	if mode == "always" || mode == "auto" && reachable {
-		return forcedRelay
-	}
-	return direct
+// routeFacts are what Theater has measured about a join when it picks a route.
+type routeFacts struct {
+	mode          string
+	host, guest   netip.Addr
+	matchRelayed  bool
+	hostProbed    bool // the relay's probe of the host's current endpoint finished
+	hostAccepts   bool // and the host answered it
+	guestObserved bool // Theater saw the guest's ECHO
+	guestKeptPort bool // from the port the guest declared
 }
 
-func (t *theater) joinRelay(g *match, pid int, endpoint netip.AddrPort) (netip.AddrPort, relayRoute, error) {
+// relayRouteFor picks a join's route and the reason for the log. Direct needs
+// a host that answers unsolicited packets and a guest whose router kept its
+// game port; see docs/games/tsfp/online-map.md#relay-assessment.
+func relayRouteFor(f routeFacts) (relayRoute, string) {
+	switch {
+	case f.host == f.guest:
+		return direct, "same_public_ip"
+	case f.mode == "always":
+		return forcedRelay, "relay_always"
+	case f.matchRelayed:
+		return forcedRelay, "match_relayed"
+	case !f.hostProbed:
+		return forcedRelay, "host_not_probed"
+	case !f.hostAccepts:
+		return forcedRelay, "host_filters"
+	case !f.guestObserved:
+		return forcedRelay, "guest_not_observed"
+	case !f.guestKeptPort:
+		return forcedRelay, "guest_port_remapped"
+	}
+	return direct, "host_accepts_guest_kept_port"
+}
+
+func (t *theater) joinRelay(g *match, pid int, endpoint netip.AddrPort, observed, keptPort bool) (netip.AddrPort, relayRoute, error) {
 	available := t.relayHub != nil && t.relayHub.available() || t.relayHub == nil && t.relayIP.IsValid()
 	if !available || t.relayMode == "off" {
 		return endpoint, direct, nil
 	}
-	host := t.endpoint(g.owner, g.external).Addr()
-	route := relayRouteFor(t.relayMode, true, g.relayReachable, host, endpoint.Addr())
+	host := t.endpoint(g.owner, g.external)
+	route, reason := relayRouteFor(routeFacts{mode: t.relayMode, host: host.Addr(), guest: endpoint.Addr(),
+		matchRelayed: g.relay != nil, hostProbed: g.relayProbed && g.relayProbeAddr == host,
+		hostAccepts: g.relayReachable, guestObserved: observed, guestKeptPort: keptPort})
+	t.note("TSFP join route", "game", g.id, "pid", pid, "relayed", route == forcedRelay, "reason", reason)
 	if route == direct {
 		return endpoint, direct, nil
 	}
@@ -104,9 +132,10 @@ func (r *relayRoom) add(pid int, endpoint netip.AddrPort) error {
 	if err != nil {
 		return err
 	}
-	member := &relayMember{socket: socket, endpoint: endpoint, budget: 1 << 20, last: time.Now()}
+	member := &relayMember{socket: socket, budget: 1 << 20, last: time.Now()}
 	r.members[pid] = member
-	go r.receive(member)
+	r.path.Set(pid, endpoint)
+	go r.receive(pid, member)
 	return nil
 }
 
@@ -130,7 +159,7 @@ func (t *theater) probeRelay(g *match) {
 		return
 	}
 	if g.relayProbeAddr != target {
-		g.relayReachable = false
+		g.relayReachable, g.relayProbed = false, false
 		g.relayProbeAddr = target
 		g.relayProbedAt = time.Time{}
 	}
@@ -158,7 +187,7 @@ func (t *theater) probeRelay(g *match) {
 				g.relayProbedAt = time.Time{}
 				return
 			}
-			g.relayReachable = ok
+			g.relayReachable, g.relayProbed = ok, true
 		}
 	}()
 }
@@ -218,6 +247,7 @@ func (r *relayRoom) remove(pid int) {
 	defer r.mu.Unlock()
 	if member := r.members[pid]; member != nil {
 		delete(r.members, pid)
+		r.path.Remove(pid)
 		member.closed = true
 		member.socket.Close()
 	}
@@ -228,12 +258,13 @@ func (r *relayRoom) close() {
 	defer r.mu.Unlock()
 	for pid, member := range r.members {
 		delete(r.members, pid)
+		r.path.Remove(pid)
 		member.closed = true
 		member.socket.Close()
 	}
 }
 
-func (r *relayRoom) receive(target *relayMember) {
+func (r *relayRoom) receive(pid int, target *relayMember) {
 	var data [2049]byte
 	for {
 		n, from, err := target.socket.ReadFromUDPAddrPort(data[:])
@@ -241,27 +272,20 @@ func (r *relayRoom) receive(target *relayMember) {
 			return
 		}
 		if n > 0 && n <= 2048 {
-			r.forward(target, from, data[:n])
+			r.forward(pid, target, from, data[:n])
 		}
 	}
 }
 
-func (r *relayRoom) forward(target *relayMember, from netip.AddrPort, data []byte) {
+func (r *relayRoom) forward(pid int, target *relayMember, from netip.AddrPort, data []byte) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if target.closed {
 		return
 	}
-	var sender *relayMember
-	for _, p := range r.members {
-		if p != target && p.endpoint == from {
-			if sender != nil {
-				return
-			}
-			sender = p
-		}
-	}
-	if sender == nil {
+	senderPID, ok := r.path.Sender(pid, from)
+	sender := r.members[senderPID]
+	if !ok || sender == nil {
 		return
 	}
 	now := time.Now()
@@ -271,5 +295,6 @@ func (r *relayRoom) forward(target *relayMember, from netip.AddrPort, data []byt
 		return
 	}
 	sender.budget -= float64(len(data))
-	_, _ = sender.socket.WriteToUDPAddrPort(data, target.endpoint)
+	r.path.Heard(senderPID, pid, from)
+	_, _ = sender.socket.WriteToUDPAddrPort(data, r.path.Address(pid, senderPID))
 }

@@ -175,7 +175,7 @@ other:
 
 | Value | Behavior |
 | --- | --- |
-| `auto` | Direct play until the host's public mapping is verified, then the relay for distinct public addresses |
+| `auto` | Each title's adaptive choice; TSFP, Bustin' Out and NBA Street V3 are described below |
 | `always` | The relay whenever both peers have distinct source IPv4 addresses, including on a LAN |
 | `off` | Direct play |
 
@@ -199,9 +199,12 @@ relay mode changes that. See the [NBA Street V3 notes](games/nbastreetv3/online-
 
 ### TSFP relay
 
-TSFP relay members are pinned to the UDP address seen during matchmaking, so
-the relay needs endpoint-independent NAT; if both consoles share an address
-the server offers direct play. If the remote relay restarts or expires an
+Under `auto`, TSFP plays direct only when the relay's probe shows the host
+accepts unsolicited packets and the guest's router kept its game port; every
+other join between distinct public addresses is relayed. The relay learns each
+player's source per relay port, so routers that use a new port for each
+destination work. Consoles on one address play direct. See the
+[TSFP relay assessment](games/tsfp/online-map.md#relay-assessment). If the remote relay restarts or expires an
 active room, Rei Nation tears that match down so players rematch with current
 relay ports.
 

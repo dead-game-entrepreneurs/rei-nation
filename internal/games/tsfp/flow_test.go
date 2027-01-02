@@ -78,9 +78,10 @@ func TestRelayProbeTargetChangeClearsStaleReachability(t *testing.T) {
 	}
 	old := netip.MustParseAddrPort("198.51.100.10:3000")
 	current := netip.MustParseAddrPort("203.0.113.20:3000")
-	game := &match{external: current, relayProbeAddr: old, relayProbedAt: time.Now(), relayReachable: true}
+	game := &match{external: current, relayProbeAddr: old, relayProbedAt: time.Now(), relayReachable: true, relayProbed: true}
 	theater.probeRelay(game)
 	require.False(t, game.relayReachable, "stale probe reachability survived target change")
+	require.False(t, game.relayProbed, "stale probe result survived target change")
 	require.Equal(t, current, game.relayProbeAddr, "probe target after target change")
 	require.True(t, game.relayProbedAt.IsZero(), "stale probe time survived target change: %s", game.relayProbedAt)
 }
@@ -88,27 +89,94 @@ func TestRelayProbeTargetChangeClearsStaleReachability(t *testing.T) {
 func TestRelayRouteSelection(t *testing.T) {
 	host := netip.MustParseAddr("198.51.100.10")
 	guest := netip.MustParseAddr("203.0.113.20")
+	open := routeFacts{mode: "auto", host: host, guest: guest, hostProbed: true, hostAccepts: true,
+		guestObserved: true, guestKeptPort: true}
 	for _, test := range []struct {
-		name                       string
-		mode                       string
-		available, reachable, same bool
-		want                       relayRoute
+		name   string
+		change func(*routeFacts)
+		want   relayRoute
+		reason string
 	}{
-		{"off", "off", true, true, false, direct},
-		{"auto unprobed", "auto", true, false, false, direct},
-		{"auto verified", "auto", true, true, false, forcedRelay},
-		{"always distinct", "always", true, false, false, forcedRelay},
-		{"always same address", "always", true, true, true, direct},
-		{"unavailable", "always", false, true, false, direct},
+		{"open host, kept port", func(*routeFacts) {}, direct, "host_accepts_guest_kept_port"},
+		{"same public IP", func(f *routeFacts) { f.guest, f.mode = host, "always" }, direct, "same_public_ip"},
+		{"always", func(f *routeFacts) { f.mode = "always" }, forcedRelay, "relay_always"},
+		{"match already relayed", func(f *routeFacts) { f.matchRelayed = true }, forcedRelay, "match_relayed"},
+		{"host not probed yet", func(f *routeFacts) { f.hostProbed, f.hostAccepts = false, false }, forcedRelay, "host_not_probed"},
+		{"host filters", func(f *routeFacts) { f.hostAccepts = false }, forcedRelay, "host_filters"},
+		{"guest never echoed", func(f *routeFacts) { f.guestObserved, f.guestKeptPort = false, false }, forcedRelay, "guest_not_observed"},
+		{"guest port remapped", func(f *routeFacts) { f.guestKeptPort = false }, forcedRelay, "guest_port_remapped"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			peer := guest
-			if test.same {
-				peer = host
-			}
-			require.Equal(t, test.want, relayRouteFor(test.mode, test.available, test.reachable, host, peer), "route")
+			facts := open
+			test.change(&facts)
+			route, reason := relayRouteFor(facts)
+			require.Equal(t, test.want, route, "route")
+			require.Equal(t, test.reason, reason, "reason")
 		})
 	}
+}
+
+func TestTheaterRelaysUnprobedHostAcrossRemappedPorts(t *testing.T) {
+	ln := loopbackListener(t)
+	keys := &loginKeys{keys: make(map[string]sessionKey)}
+	relayIP := netip.MustParseAddr("127.0.0.22")
+	theater := newTheater(keys, relayIP, "auto")
+	for range cap(theater.probeSlots) {
+		theater.probeSlots <- struct{}{} // keep the host unprobed
+	}
+	var logs lockedBuffer
+	theater.log = slog.New(slog.NewTextHandler(&logs, nil))
+	runListener(t, ln, theater)
+	host, guest := dialWireFrom(t, ln, "127.0.0.2"), dialWireFrom(t, ln, "127.0.0.3")
+	for i, c := range []testWire{host, guest} {
+		c.send("USER", "TID", "1", "LKEY", keys.issue(storage.Persona{ID: int64(i + 1), Name: "Synthetic" + strconv.Itoa(i)}))
+		c.expect("USER", "TID", "1")
+	}
+	hostUDP, guestUDP := testUDP(t, "127.0.0.2"), testUDP(t, "127.0.0.3")
+	hostPort := strconv.Itoa(int(hostUDP.LocalAddr().(*net.UDPAddr).Port))
+	host.send("CGAM", "TID", "2", "LID", "1", "MAX-PLAYERS", "4", "PORT", hostPort)
+	gid := host.expect("CGAM", "TID", "2")["GID"]
+	host.send("EGAM", "TID", "3", "LID", "1", "GID", gid, "PORT", hostPort)
+	host.expect("EGAM", "TID", "3")
+	host.expect("EGRQ", "PID", "1")
+	host.send("EGRS", "PID", "1", "ALLOWED", "1")
+	host.expect("EGEG", "PID", "1")
+
+	// The guest declares port 3000 but its router sends from another port.
+	guest.send("EGAM", "TID", "2", "LID", "1", "GID", gid, "PORT", "3000")
+	guest.expect("EGAM", "TID", "2")
+	request := host.expect("EGRQ", "IP", relayIP.String())
+	host.send("EGRS", "PID", request["PID"], "ALLOWED", "1")
+	entry := guest.expect("EGEG", "I", relayIP.String())
+	guestRelay := netip.MustParseAddrPort(relayIP.String() + ":" + request["PORT"])
+	hostRelay := netip.MustParseAddrPort(relayIP.String() + ":" + entry["P"])
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.Contains(c, logs.String(), "reason=host_not_probed")
+	}, time.Second, 5*time.Millisecond, "route reason was not logged")
+
+	// The host probes the guest's relay port first, as on EGRQ.
+	_, err := hostUDP.WriteToUDPAddrPort([]byte("host probe"), guestRelay)
+	require.NoError(t, err)
+	time.Sleep(50 * time.Millisecond)
+	_, err = guestUDP.WriteToUDPAddrPort([]byte("guest probe"), hostRelay)
+	require.NoError(t, err)
+	data, from := receiveUDP(t, hostUDP)
+	require.Equal(t, "guest probe", string(data))
+	require.Equal(t, guestRelay, from, "host saw the guest somewhere but its relay port")
+	_, err = hostUDP.WriteToUDPAddrPort([]byte("host reply"), guestRelay)
+	require.NoError(t, err)
+	data, from = receiveUDP(t, guestUDP)
+	require.Equal(t, "host reply", string(data), "reply did not reach the guest's remapped port")
+	require.Equal(t, hostRelay, from)
+}
+
+func dialWireFrom(t *testing.T, ln net.Listener, ip string) testWire {
+	t.Helper()
+	dialer := net.Dialer{Timeout: time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP(ip)}}
+	conn, err := dialer.Dial("tcp4", ln.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { conn.Close() })
+	return testWire{t, conn}
 }
 
 func TestMapNameKeyMatchesLegacyCaseFold(t *testing.T) {

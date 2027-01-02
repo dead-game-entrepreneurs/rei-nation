@@ -75,6 +75,7 @@ type match struct {
 	activity           time.Time
 	relay              relaySession
 	relayReachable     bool
+	relayProbed        bool
 	relayProbeAddr     netip.AddrPort
 	relayProbedAt      time.Time
 }
@@ -332,12 +333,14 @@ func (t *theater) join(c *aries.Client, persona storage.Persona, tid string, f m
 		return
 	}
 	endpoint := t.endpoint(c, netip.AddrPortFrom(c.Addr(), uint16(port)))
+	session := t.sessions[c]
+	observed := session != nil && session.endpoint.IsValid()
 	p := &entrant{client: c, persona: persona, ticket: token(8), requested: time.Now(), attrs: make(map[string]string)}
 	p.endpoint = endpoint
 	if pid != 1 {
 		t.probeRelay(g)
 		var relayErr error
-		endpoint, p.route, relayErr = t.joinRelay(g, pid, endpoint)
+		endpoint, p.route, relayErr = t.joinRelay(g, pid, endpoint, observed, observed && endpoint.Port() == uint16(port))
 		if errors.Is(relayErr, errRelayRoomLost) {
 			t.closeMatch(g)
 			deny("f", "relay room lost")
